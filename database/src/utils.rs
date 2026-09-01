@@ -56,7 +56,7 @@ macro_rules! create_temp_db {
     ($conn_builder: expr) => {{
         let db_tempdir = $crate::utils::get_karlsen_tempdir();
         let db_path = db_tempdir.path().to_owned();
-        let db = $conn_builder.with_db_path(db_path).build().unwrap();
+        let db = $conn_builder.with_db_path(db_path).build_relaxed();
         ($crate::utils::DbLifetime::new(db_tempdir, std::sync::Arc::downgrade(&db)), db)
     }};
 }

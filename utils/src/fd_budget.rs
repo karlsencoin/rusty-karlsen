@@ -12,6 +12,12 @@ impl FDGuard {
     pub fn acquired(&self) -> i32 {
         self.0
     }
+
+    /// Zero-cost guard for ephemeral temp DBs.
+    /// Does NOT consume fd_budget — safe because temp DBs are short-lived.
+    pub fn zero() -> Self {
+        FDGuard(0)
+    }
 }
 
 impl Deref for FDGuard {
