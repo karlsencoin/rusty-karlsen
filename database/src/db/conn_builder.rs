@@ -201,6 +201,16 @@ impl ConnBuilder<PathBuf, true, Unspecified, i32> {
         let db = Arc::new(DB::new(<DBWithThreadMode<MultiThreaded>>::open(&opts, self.db_path.to_str().unwrap()).unwrap(), guard));
         Ok(db)
     }
+
+    /// Relaxed build for ephemeral temp DBs — skips fd_budget accounting.
+    /// Use only for short-lived DBs (e.g. pruning proof validation).
+    pub fn build_relaxed(self) -> Arc<DB> {
+        let mut opts = rocksdb::Options::default();
+        opts.set_max_open_files(self.files_limit);
+        opts.create_if_missing(true);
+        let guard = karlsen_utils::fd_budget::FDGuard::zero();
+        Arc::new(DB::new(<DBWithThreadMode<MultiThreaded>>::open(&opts, self.db_path.to_str().unwrap()).unwrap(), guard))
+    }
 }
 
 impl ConnBuilder<PathBuf, true, u32, i32> {
@@ -211,5 +221,15 @@ impl ConnBuilder<PathBuf, true, u32, i32> {
         opts.set_stats_dump_period_sec(self.stats_period);
         let db = Arc::new(DB::new(<DBWithThreadMode<MultiThreaded>>::open(&opts, self.db_path.to_str().unwrap()).unwrap(), guard));
         Ok(db)
+    }
+
+    /// Relaxed build for ephemeral temp DBs — skips fd_budget accounting.
+    /// Use only for short-lived DBs (e.g. pruning proof validation).
+    pub fn build_relaxed(self) -> Arc<DB> {
+        let mut opts = rocksdb::Options::default();
+        opts.set_max_open_files(self.files_limit);
+        opts.create_if_missing(true);
+        let guard = karlsen_utils::fd_budget::FDGuard::zero();
+        Arc::new(DB::new(<DBWithThreadMode<MultiThreaded>>::open(&opts, self.db_path.to_str().unwrap()).unwrap(), guard))
     }
 }
