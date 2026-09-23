@@ -1467,6 +1467,236 @@ try_from!(args: AccountsSendResponse, IAccountsSendResponse, {
 // ---
 
 declare! {
+    IAccountsSignMessageRequest,
+    r#"
+    /**
+     * Sign a personal message with the private key of an account address.
+     * The private key never leaves the wallet runtime.
+     *
+     * @category Wallet API
+     */
+    export interface IAccountsSignMessageRequest {
+        /**
+         * Hex identifier of the account.
+         */
+        accountId : HexString;
+        /**
+         * Wallet encryption secret.
+         */
+        walletSecret : string;
+        /**
+         * Optional key encryption secret or BIP39 passphrase.
+         */
+        paymentSecret? : string;
+        /**
+         * Address whose key signs the message (must belong to the account).
+         * Defaults to the current receive address.
+         */
+        address? : Address | string;
+        /**
+         * Message text.
+         */
+        message : string;
+        /**
+         * Disable auxiliary randomness (deterministic signatures).
+         */
+        noAuxRand? : boolean;
+    }
+    "#,
+}
+
+try_from! ( args: IAccountsSignMessageRequest, AccountsSignMessageRequest, {
+    let account_id = args.get_account_id("accountId")?;
+    let wallet_secret = args.get_secret("walletSecret")?;
+    let payment_secret = args.try_get_secret("paymentSecret")?;
+    let address = match args.try_get_value("address")? {
+        Some(v) => Some(Address::try_cast_from(&v)?.into_owned()),
+        None => None,
+    };
+    let message = args.get_string("message")?;
+    let no_aux_rand = args.try_get_bool("noAuxRand")?.unwrap_or(false);
+    Ok(AccountsSignMessageRequest { account_id, wallet_secret, payment_secret, address, message, no_aux_rand })
+});
+
+declare! {
+    IAccountsSignMessageResponse,
+    r#"
+    /**
+     *
+     * @category Wallet API
+     */
+    export interface IAccountsSignMessageResponse {
+        /**
+         * Address whose key produced the signature.
+         */
+        address : Address;
+        /**
+         * Hex-encoded x-only (32 byte) Schnorr public key.
+         */
+        publicKey : HexString;
+        /**
+         * Hex-encoded 64 byte Schnorr signature.
+         */
+        signature : HexString;
+    }
+    "#,
+}
+
+try_from!(args: AccountsSignMessageResponse, IAccountsSignMessageResponse, {
+    let response = IAccountsSignMessageResponse::default();
+    response.set("address", &args.address.into())?;
+    response.set("publicKey", &args.public_key.into())?;
+    response.set("signature", &args.signature.into())?;
+    Ok(response)
+});
+
+// ---
+
+declare! {
+    IAccountsBridgeDepositRequest,
+    r#"
+    /**
+     * wKLS bridge deposit: sends `amountSompi` to the bridge vault and signs
+     * the deposit intent with the key of an input address of the final
+     * transaction. The result is posted to the bridge daemon.
+     *
+     * @category Wallet API
+     */
+    export interface IAccountsBridgeDepositRequest {
+        /**
+         * Hex identifier of the account.
+         */
+        accountId : HexString;
+        /**
+         * Wallet encryption secret.
+         */
+        walletSecret : string;
+        /**
+         * Optional key encryption secret or BIP39 passphrase.
+         */
+        paymentSecret? : string;
+        /**
+         * Bridge vault address on the Karlsen network.
+         */
+        vaultAddress : Address | string;
+        /**
+         * Amount to deposit in sompi.
+         */
+        amountSompi : bigint;
+        /**
+         * Solana wallet (base58 public key) that receives wKLS.
+         */
+        solanaDestination : string;
+        /**
+         * Fee rate in sompi per 1 gram of mass.
+         */
+        feeRate? : number;
+        /**
+         * Priority fee.
+         */
+        priorityFeeSompi : IFees | bigint;
+    }
+    "#,
+}
+
+try_from! ( args: IAccountsBridgeDepositRequest, AccountsBridgeDepositRequest, {
+    let account_id = args.get_account_id("accountId")?;
+    let wallet_secret = args.get_secret("walletSecret")?;
+    let payment_secret = args.try_get_secret("paymentSecret")?;
+    let vault_address = Address::try_cast_from(&args.get_value("vaultAddress")?)?.into_owned();
+    let amount_sompi = args.get_u64("amountSompi")?;
+    let solana_destination = args.get_string("solanaDestination")?;
+    let fee_rate = args.get_f64("feeRate").ok();
+    let priority_fee_sompi = args.get::<IFees>("priorityFeeSompi")?.try_into()?;
+    Ok(AccountsBridgeDepositRequest {
+        account_id,
+        wallet_secret,
+        payment_secret,
+        vault_address,
+        amount_sompi,
+        solana_destination,
+        fee_rate,
+        priority_fee_sompi,
+    })
+});
+
+declare! {
+    IAccountsBridgeDepositResponse,
+    r#"
+    /**
+     * Deposit intent fields (all strings except amountSompi / timestampMs).
+     *
+     * @category Wallet API
+     */
+    export interface IBridgeDepositIntent {
+        networkId : string;
+        karlsenTxId : HexString;
+        vaultAddress : string;
+        amountSompi : bigint;
+        solanaDestination : string;
+        timestampMs : bigint;
+    }
+
+    /**
+     *
+     * @category Wallet API
+     */
+    export interface IAccountsBridgeDepositResponse {
+        /**
+         * Summary produced by the transaction generator.
+         */
+        generatorSummary : GeneratorSummary;
+        /**
+         * Hex identifiers of all submitted transactions (the last one pays the vault).
+         */
+        transactionIds : HexString[];
+        /**
+         * Signed deposit intent.
+         */
+        intent : IBridgeDepositIntent;
+        /**
+         * Exact signed text (prefix + canonical JSON).
+         */
+        intentMessage : string;
+        /**
+         * Input address of the vault transaction whose key signed the intent.
+         */
+        signerAddress : Address;
+        /**
+         * Hex-encoded x-only (32 byte) Schnorr public key of signerAddress.
+         */
+        publicKey : HexString;
+        /**
+         * Hex-encoded 64 byte Schnorr signature of intentMessage.
+         */
+        signature : HexString;
+    }
+    "#,
+}
+
+try_from!(args: AccountsBridgeDepositResponse, IAccountsBridgeDepositResponse, {
+    let intent = js_sys::Object::new();
+    intent.set("networkId", &args.intent.network_id.clone().into())?;
+    intent.set("karlsenTxId", &args.intent.karlsen_tx_id.clone().into())?;
+    intent.set("vaultAddress", &args.intent.vault_address.clone().into())?;
+    intent.set("amountSompi", &js_sys::BigInt::from(args.intent.amount_sompi).into())?;
+    intent.set("solanaDestination", &args.intent.solana_destination.clone().into())?;
+    intent.set("timestampMs", &js_sys::BigInt::from(args.intent.timestamp_ms).into())?;
+
+    let response = IAccountsBridgeDepositResponse::default();
+    response.set("generatorSummary", &GeneratorSummary::from(args.generator_summary).into())?;
+    response.set("transactionIds", &to_value(&args.transaction_ids)?)?;
+    response.set("intent", &intent.into())?;
+    response.set("intentMessage", &args.intent_message.into())?;
+    response.set("signerAddress", &args.signer_address.into())?;
+    response.set("publicKey", &args.public_key.into())?;
+    response.set("signature", &args.signature.into())?;
+    Ok(response)
+});
+
+// ---
+
+declare! {
     IAccountsPskbSignRequest,
     r#"
     /**
