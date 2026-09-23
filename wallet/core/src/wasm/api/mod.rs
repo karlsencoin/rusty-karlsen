@@ -46,6 +46,8 @@ declare_wasm_handlers!([
     AccountsGet,
     AccountsCreateNewAddress,
     AccountsSend,
+    AccountsSignMessage,
+    AccountsBridgeDeposit,
     AccountsPskbSign,
     AccountsPskbBroadcast,
     AccountsPskbSend,

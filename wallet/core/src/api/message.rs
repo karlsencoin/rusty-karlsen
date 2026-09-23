@@ -512,6 +512,60 @@ pub struct AccountsSendResponse {
     pub transaction_ids: Vec<TransactionId>,
 }
 
+/// Sign a personal message with the private key of an account address.
+/// If `address` is `None`, the current receive address of the account is used.
+#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsSignMessageRequest {
+    pub account_id: AccountId,
+    pub wallet_secret: Secret,
+    pub payment_secret: Option<Secret>,
+    pub address: Option<Address>,
+    pub message: String,
+    pub no_aux_rand: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsSignMessageResponse {
+    pub address: Address,
+    /// Hex-encoded x-only (32 byte) Schnorr public key.
+    pub public_key: String,
+    /// Hex-encoded 64 byte Schnorr signature.
+    pub signature: String,
+}
+
+/// wKLS bridge deposit: pays `amount_sompi` to `vault_address` and signs a
+/// deposit intent binding the final transaction to `solana_destination`
+/// with the key of one of that transaction's input addresses.
+#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsBridgeDepositRequest {
+    pub account_id: AccountId,
+    pub wallet_secret: Secret,
+    pub payment_secret: Option<Secret>,
+    pub vault_address: Address,
+    pub amount_sompi: u64,
+    pub solana_destination: String,
+    pub fee_rate: Option<f64>,
+    pub priority_fee_sompi: Fees,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsBridgeDepositResponse {
+    pub generator_summary: GeneratorSummary,
+    pub transaction_ids: Vec<TransactionId>,
+    pub intent: crate::bridge::BridgeDepositIntent,
+    /// Exact signed text: `BRIDGE_INTENT_PREFIX` + canonical JSON of `intent`.
+    pub intent_message: String,
+    pub signer_address: Address,
+    /// Hex-encoded x-only (32 byte) Schnorr public key of `signer_address`.
+    pub public_key: String,
+    /// Hex-encoded 64 byte Schnorr signature of `intent_message`.
+    pub signature: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountsPskbSignRequest {
