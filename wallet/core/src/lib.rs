@@ -72,6 +72,7 @@ extern crate self as karlsen_wallet_core;
 pub mod account;
 pub mod api;
 pub mod bridge;
+pub mod legacy;
 pub mod compat;
 pub mod cryptobox;
 pub mod derivation;

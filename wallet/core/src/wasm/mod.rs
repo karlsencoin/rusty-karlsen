@@ -15,6 +15,7 @@ cfg_if! {
         pub mod utxo;
         pub mod encryption;
         pub mod cryptobox;
+        pub mod legacy;
 
         pub use self::balance::*;
         pub use self::message::*;
