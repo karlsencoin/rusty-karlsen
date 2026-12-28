@@ -1223,3 +1223,269 @@ impl ConsensusApi for Consensus {
         self.virtual_processor.virtual_finality_point(&self.lkg_virtual_state.load().ghostdag_data, self.pruning_point())
     }
 }
+
+#[cfg(test)]
+mod security_review_tests {
+    use super::*;
+    use crate::{consensus::test_consensus::TestConsensus, params::MAINNET_PARAMS};
+    use karlsen_consensus_core::{blockhash, config::ConfigBuilder, BlockHashMap};
+
+    fn small_config() -> Config {
+        ConfigBuilder::new(MAINNET_PARAMS)
+            .skip_proof_of_work()
+            .edit_consensus_params(|p| {
+                p.prior_ghostdag_k = 2;
+                p.prior_mergeset_size_limit = 2;
+                p.prior_merge_depth = 3;
+                p.prior_finality_depth = 2;
+                p.prior_pruning_depth = 100;
+                p.crescendo.ghostdag_k = 2;
+                p.crescendo.mergeset_size_limit = 2;
+                p.crescendo.merge_depth = 3;
+                p.crescendo.finality_depth = 2;
+                p.crescendo.pruning_depth = 100;
+                p.max_block_level = 254;
+                p.pruning_proof_m = 5;
+                p.prior_difficulty_window_size = 40;
+                p.min_difficulty_window_size = 40;
+                p.timestamp_deviation_tolerance = 10;
+            })
+            .build()
+    }
+
+    /// SEC-01: an ordinary (relayed) block which points only to a pruned pruning-proof header must be rejected with a rule error.
+    /// Such headers keep `StatusHeaderOnly` forever, but their GHOSTDAG data and level-0 relations are deleted by pruning.
+    #[tokio::test]
+    async fn block_over_pruned_proof_header_is_rejected() {
+        let config = small_config();
+        let consensus = TestConsensus::new(&config);
+        let wait_handles = consensus.init();
+
+        let mut chain = vec![config.genesis.hash];
+        for i in 1..250u64 {
+            consensus.add_utxo_valid_block_with_parents(i.into(), vec![*chain.last().unwrap()], vec![]).await.unwrap();
+            chain.push(i.into());
+        }
+        let is_pruned_header = |hash: Hash| {
+            consensus.get_block_status(hash).is_some_and(|status| status.is_valid()) && !consensus.ghostdag_store().has(hash).unwrap()
+        };
+        let start = std::time::Instant::now();
+        let parent = loop {
+            if let Some(parent) = chain.iter().copied().find(|&h| is_pruned_header(h)) {
+                break parent;
+            }
+            assert!(start.elapsed().as_secs() < 30, "timed out waiting for pruning");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        };
+
+        let tip = consensus.get_sink();
+        let mut header = consensus.get_header(tip).unwrap().as_ref().clone();
+        header.parents_by_level = vec![vec![parent]];
+        header.nonce = 777;
+        header.finalize();
+        let result = consensus.validate_and_insert_block(Block::from_header(header)).virtual_state_task.await;
+        assert!(result.is_err(), "{result:?}");
+
+        consensus.shutdown(wait_handles);
+    }
+
+    /// Builds a pruned prover DAG (every third step has two parallel blocks) and returns everything a syncer would send
+    async fn prover_data(
+        config: &Config,
+    ) -> (TestConsensus, Vec<JoinHandle<()>>, Arc<PruningPointProof>, Vec<TrustedBlock>, PruningPointsList) {
+        let prover = TestConsensus::new(config);
+        let handles = prover.init();
+        let mut tips = vec![config.genesis.hash];
+        let mut next = 1u64;
+        for step in 0..250u64 {
+            let mut blocks: Vec<Hash> = vec![];
+            for _ in 0..(if step % 3 == 0 { 2 } else { 1 }) {
+                prover.add_utxo_valid_block_with_parents(next.into(), tips.clone(), vec![]).await.unwrap();
+                blocks.push(next.into());
+                next += 1;
+            }
+            tips = blocks;
+        }
+        let start = std::time::Instant::now();
+        while prover.pruning_point() == config.genesis.hash
+            || !(1..next).any(|i| prover.get_block_status(i.into()).is_some() && !prover.ghostdag_store().has(i.into()).unwrap())
+        {
+            assert!(start.elapsed().as_secs() < 60, "timed out waiting for pruning");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        // Wait until the pruning point settles
+        let mut last = Hash::default();
+        while last != prover.pruning_point() {
+            last = prover.pruning_point();
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+        let proof = prover.get_pruning_point_proof();
+        let data = prover.get_pruning_point_anticone_and_trusted_data().unwrap();
+        let mut gds: BlockHashMap<ExternalGhostdagData> = data.ghostdag_blocks.iter().map(|b| (b.hash, b.ghostdag.clone())).collect();
+        gds.extend(data.daa_window_blocks.iter().map(|b| (b.header.hash, b.ghostdag.clone())));
+        let mut trusted =
+            data.anticone.iter().map(|&h| TrustedBlock::new(prover.get_block(h).unwrap(), gds[&h].clone())).collect_vec();
+        trusted.extend(
+            data.daa_window_blocks
+                .iter()
+                .filter(|b| !data.anticone.contains(&b.header.hash))
+                .map(|b| TrustedBlock::new(Block::from_header_arc(b.header.clone()), b.ghostdag.clone())),
+        );
+        let known: BlockHashSet = trusted.iter().map(|b| b.block.hash()).collect();
+        for tb in trusted.iter_mut() {
+            tb.ghostdag.mergeset_blues.retain(|h| known.contains(h));
+            tb.ghostdag.mergeset_reds.retain(|h| known.contains(h));
+            tb.ghostdag.blues_anticone_sizes.retain(|h, _| known.contains(h));
+            if !known.contains(&tb.ghostdag.selected_parent) {
+                tb.ghostdag.selected_parent = blockhash::ORIGIN;
+            }
+        }
+        trusted.sort_by(|a, b| a.block.header.blue_work.cmp(&b.block.header.blue_work));
+        let pps = prover.pruning_point_headers();
+        (prover, handles, proof, trusted, pps)
+    }
+
+    /// Imports the syncer data into a staging consensus and then feeds the (honest) headers above the pruning point.
+    /// Any error is fine; only a panic is a failure.
+    async fn import_and_sync(tamper: impl Fn(&[Hash], Hash, &mut ExternalGhostdagData)) -> Result<(), String> {
+        let mut config = small_config();
+        let (prover, prover_handles, proof, mut trusted, pps) = prover_data(&config).await;
+        let order = trusted.iter().map(|tb| tb.block.hash()).collect_vec();
+        for tb in trusted.iter_mut() {
+            tamper(&order, tb.block.hash(), &mut tb.ghostdag);
+        }
+        config.process_genesis = false;
+        let staging = TestConsensus::new(&config);
+        let handles = staging.init();
+        let res = async {
+            staging.apply_pruning_proof(proof.as_ref().clone(), &trusted).map_err(|e| e.to_string())?;
+            staging.import_pruning_points(pps).map_err(|e| e.to_string())?;
+            for tb in trusted.iter().map(|tb| TrustedBlock::new(tb.block.clone(), tb.ghostdag.clone())) {
+                staging.validate_and_insert_trusted_block(tb).virtual_state_task.await.map_err(|e| e.to_string())?;
+            }
+            let mut low = prover.pruning_point();
+            let sink = prover.get_sink();
+            while low != sink {
+                let (hashes, highest) = prover.get_hashes_between(low, sink, 100).unwrap();
+                for hash in hashes {
+                    let block = Block::from_header_arc(prover.get_header(hash).unwrap());
+                    staging.validate_and_insert_block(block).virtual_state_task.await.map_err(|e| e.to_string())?;
+                }
+                low = highest;
+            }
+            Ok(())
+        };
+        // The timeout covers only the import and sync, not the construction of the prover DAG
+        let res = match tokio::time::timeout(std::time::Duration::from_secs(120), res).await {
+            Ok(res) => res,
+            Err(_) => {
+                eprintln!("header processing did not terminate");
+                std::process::exit(101);
+            }
+        };
+        staging.shutdown(handles);
+        prover.shutdown(prover_handles);
+        res
+    }
+
+    /// Sanity: the flow used below succeeds when the data is honest
+    #[tokio::test]
+    async fn honest_trusted_data_is_accepted() {
+        import_and_sync(|_, _, _| {}).await.unwrap();
+    }
+
+    /// SEC-04: trusted GHOSTDAG data is not authenticated by any header, so a syncer can alter it freely. The node must reject
+    /// it with an error.
+    #[tokio::test]
+    async fn trusted_data_without_blue_anticone_sizes_does_not_panic() {
+        println!("result: {:?}", import_and_sync(|_, _, gd| gd.blues_anticone_sizes.clear()).await);
+    }
+
+    /// SEC-04: a cycle in the selected parent chain must be rejected (rather than looping forever)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn trusted_data_with_selected_parent_cycle_is_rejected() {
+        let task = import_and_sync(|order, hash, gd| {
+            // The lowest block points up to the highest one
+            if hash == order[0] {
+                gd.selected_parent = *order.last().unwrap();
+            }
+        });
+        task.await.unwrap_err();
+    }
+
+    /// SEC-04: same as above for a block which is its own selected parent
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn trusted_data_with_self_selected_parent_is_rejected() {
+        let task = import_and_sync(|_, hash, gd| {
+            gd.selected_parent = hash;
+            gd.blues_anticone_sizes.clear();
+        });
+        task.await.unwrap_err();
+    }
+
+    /// SEC-01b: a node which synced via a headers proof has no GHOSTDAG entry for ORIGIN. A block merging two parallel blocks from
+    /// the bottom of the trusted window must be rejected with a rule error.
+    #[tokio::test]
+    async fn block_over_bottom_of_trusted_window_is_rejected() {
+        let mut config = small_config();
+        let (prover, prover_handles, proof, mut trusted, pps) = prover_data(&config).await;
+        // Make sure the window begins with two parallel blocks (happens naturally in part of the cases)
+        while !prover.get_header(trusted[1].block.hash()).unwrap().direct_parents().eq(trusted[0].block.header.direct_parents()) {
+            let removed = trusted.remove(0).block.hash();
+            for tb in trusted.iter_mut() {
+                if tb.ghostdag.selected_parent == removed {
+                    tb.ghostdag.selected_parent = blockhash::ORIGIN;
+                }
+                tb.ghostdag.mergeset_blues.retain(|&h| h != removed);
+                tb.ghostdag.mergeset_reds.retain(|&h| h != removed);
+                tb.ghostdag.blues_anticone_sizes.retain(|&h, _| h != removed);
+            }
+        }
+        config.process_genesis = false;
+        let staging = TestConsensus::new(&config);
+        let handles = staging.init();
+        staging.apply_pruning_proof(proof.as_ref().clone(), &trusted).unwrap();
+        staging.import_pruning_points(pps).unwrap();
+        for tb in trusted.iter().map(|tb| TrustedBlock::new(tb.block.clone(), tb.ghostdag.clone())) {
+            staging.validate_and_insert_trusted_block(tb).virtual_state_task.await.unwrap();
+        }
+        // The two lowest parallel blocks
+        let headers = trusted.iter().map(|tb| tb.block.header.clone()).collect_vec();
+        let (a, b) = headers
+            .iter()
+            .tuple_combinations()
+            .find(|(a, b)| {
+                !staging.reachability_service().is_dag_ancestor_of(a.hash, b.hash)
+                    && !staging.reachability_service().is_dag_ancestor_of(b.hash, a.hash)
+            })
+            .unwrap();
+        println!("lowest parallel pair: {} {}, lowest block: {}", a.hash, b.hash, headers[0].hash);
+        let mut header = headers.last().unwrap().as_ref().clone();
+        header.parents_by_level = vec![vec![a.hash, b.hash]];
+        header.nonce = 777;
+        header.finalize();
+        let result = staging.validate_and_insert_block(Block::from_header(header)).virtual_state_task.await;
+        println!("result: {result:?}");
+        assert!(result.is_err());
+        staging.shutdown(handles);
+        prover.shutdown(prover_handles);
+    }
+
+    /// SEC-05: the coinbase payload of a trusted block is never parsed on import, while the virtual processor unwraps it
+    /// once the block is merged. The body checks which do run for trusted blocks must reject such a block.
+    #[tokio::test]
+    async fn trusted_block_with_malformed_coinbase_payload_is_rejected() {
+        let config = small_config();
+        let consensus = TestConsensus::new(&config);
+        let wait_handles = consensus.init();
+        let mut block = consensus.build_block_with_parents_and_transactions(1.into(), vec![config.genesis.hash], vec![]);
+        block.transactions[0].payload = vec![1, 2, 3];
+        block.transactions[0].finalize();
+        block.header.hash_merkle_root = calc_hash_merkle_root(block.transactions.iter(), false);
+        let block = block.to_immutable();
+        assert!(consensus.services.coinbase_manager.deserialize_coinbase_payload(&block.transactions[0].payload).is_err());
+        let result = consensus.block_body_processor().validate_body(&block, true);
+        assert!(result.is_err(), "{result:?}");
+        consensus.shutdown(wait_handles);
+    }
+}

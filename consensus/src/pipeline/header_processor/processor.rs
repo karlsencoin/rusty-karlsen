@@ -313,6 +313,8 @@ impl HeaderProcessor {
         let block_level = self.validate_header_in_isolation(header)?;
         self.validate_parent_relations(header)?;
         let mut ctx = self.build_processing_context(header, block_level);
+        // Must precede GHOSTDAG, since the consensus data of blocks below the pruning point is only partially available
+        self.check_pruning_violation(&ctx)?;
         self.ghostdag(&mut ctx);
         // [Crescendo]: persist the selected parent DAA score to be used for activation checks
         ctx.selected_parent_daa_score = Some(self.headers_store.get_daa_score(ctx.ghostdag_data().selected_parent).unwrap());
@@ -510,6 +512,13 @@ impl HeaderProcessor {
     }
 
     pub fn init(&self) {
+        // Data directories created by versions prior to v3.3.2 do not have a GHOSTDAG entry for ORIGIN
+        if !self.ghostdag_store.has(ORIGIN).unwrap() {
+            let mut batch = WriteBatch::default();
+            self.ghostdag_store.insert_batch(&mut batch, ORIGIN, &self.ghostdag_manager.origin_ghostdag_data()).unwrap();
+            self.db.write(batch).unwrap();
+        }
+
         if self.relations_stores.read()[0].has(ORIGIN).unwrap() {
             return;
         }

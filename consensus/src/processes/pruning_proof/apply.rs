@@ -11,7 +11,7 @@ use karlsen_consensus_core::{
     header::Header,
     pruning::PruningPointProof,
     trusted::TrustedBlock,
-    BlockHashMap, BlockHashSet, BlockLevel, HashMapCustomHasher,
+    BlockHashMap, BlockHashSet, BlockLevel, BlueWorkType, HashMapCustomHasher,
 };
 use karlsen_core::{debug, trace};
 use karlsen_hashes::Hash;
@@ -47,6 +47,20 @@ impl PruningProofManager {
             self.validate_imported_header(&tb.block.header)?;
             if tb.ghostdag.blue_score >= IMPORT_SCORE_LIMIT {
                 return Err(PruningImportError::BlueScoreTooLarge(tb.block.hash(), tb.ghostdag.blue_score, IMPORT_SCORE_LIMIT));
+            }
+        }
+
+        // The GHOSTDAG data of trusted blocks is not covered by any proof of work, so verify the invariants which are relied on
+        // when traversing selected parent chains
+        let trusted_blue_work: BlockHashMap<BlueWorkType> =
+            trusted_set.iter().map(|tb| (tb.block.hash(), tb.block.header.blue_work)).collect();
+        for tb in trusted_set.iter() {
+            let (hash, header, ghostdag) = (tb.block.hash(), &tb.block.header, &tb.ghostdag);
+            if ghostdag.blue_work != header.blue_work || ghostdag.blue_score != header.blue_score {
+                return Err(PruningImportError::TrustedGhostdagDataMismatch(hash));
+            }
+            if trusted_blue_work.get(&ghostdag.selected_parent).is_some_and(|&parent_work| parent_work >= header.blue_work) {
+                return Err(PruningImportError::TrustedSelectedParentNotLower(hash, ghostdag.selected_parent));
             }
         }
 

@@ -7,7 +7,6 @@ use karlsen_consensus_core::header::Header;
 impl HeaderProcessor {
     pub(super) fn pre_pow_validation(&self, ctx: &mut HeaderProcessingContext, header: &Header) -> BlockProcessResult<()> {
         self.check_parents_limit(ctx, header)?;
-        self.check_pruning_violation(ctx)?;
         self.check_difficulty_and_daa_score(ctx, header)?;
         Ok(())
     }
@@ -26,7 +25,7 @@ impl HeaderProcessor {
         Ok(())
     }
 
-    fn check_pruning_violation(&self, ctx: &HeaderProcessingContext) -> BlockProcessResult<()> {
+    pub(super) fn check_pruning_violation(&self, ctx: &HeaderProcessingContext) -> BlockProcessResult<()> {
         let known_parents = ctx.direct_known_parents();
 
         // We check that the new block is in the future of the pruning point by verifying that at least

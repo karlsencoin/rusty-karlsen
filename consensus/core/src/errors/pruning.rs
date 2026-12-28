@@ -24,6 +24,12 @@ pub enum PruningImportError {
     #[error("block {0} has blue score {1} at or above the import limit {2}")]
     BlueScoreTooLarge(Hash, u64, u64),
 
+    #[error("trusted block {0} has GHOSTDAG data which does not match its header")]
+    TrustedGhostdagDataMismatch(Hash),
+
+    #[error("trusted block {0} has selected parent {1} which does not have lower blue work")]
+    TrustedSelectedParentNotLower(Hash, Hash),
+
     #[error("block {0} has DAA score {1} at or above the import limit {2}")]
     DaaScoreTooLarge(Hash, u64, u64),
 

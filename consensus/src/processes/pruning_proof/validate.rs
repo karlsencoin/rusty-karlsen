@@ -283,11 +283,14 @@ impl PruningProofManager {
 
                 headers_store.insert(header.hash, header.clone(), header_level).unwrap_or_exists();
 
+                // Prior to Crescendo, consensus rules allow a header to repeat a parent at levels above 0 (see `check_indirect_parents`),
+                // hence repetitions must be ignored here rather than be considered as an invalid relation between parents
                 let parents = self
                     .parents_manager
                     .parents_at_level(header, level)
                     .iter()
                     .copied()
+                    .unique()
                     .filter(|parent| ghostdag_stores[level_idx].has(*parent).unwrap())
                     .collect_vec();
 
