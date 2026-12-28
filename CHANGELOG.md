@@ -5,6 +5,33 @@ All notable changes to the Karlsen node will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.3.2] - Unreleased
+
+Stability and hardening release. **All node operators are advised to upgrade.**
+There are no consensus rule changes: v3.3.2 is fully compatible with v3.3.x nodes,
+the data directory format is unchanged and no resync is required.
+
+### Fixed
+- **`addresses`**: malformed address payloads return an error to the caller.
+- **`mempool`**: transactions referring to an impossible parent output and coinbase
+  transactions are rejected with dedicated errors.
+- **`mempool`**: removed an unused UTXO index which wasted memory and tracked wrong outpoints.
+- **`p2p`**: arithmetic over peer-supplied timestamps and scores is saturating.
+- **`ibd`**: headers of the pruning proof, trusted data and past pruning points are now fully
+  validated before use, including the version expected by their DAA score, parents, blue work
+  order and score bounds.
+- **`consensus`**: queries over pruned blocks return `MissingData` errors.
+- **`consensus`**: storage mass calculation handles mean input values below one sompi.
+- **`txscript`**: output index errors report the number of outputs rather than inputs.
+- **`addressmanager`**: ban expiration tolerates backward system clock changes.
+
+### Ported from rusty-kaspa
+- #980, #1053 (partial), #1096, #1137, #1138 (partial), #1160, #1179 (partial).
+  See `docs/decisions/2026-12-28-v3.3.2-upstream-sweep.md`.
+
+### Changed
+- Workspace version now matches the release tag (v3.3.1 binaries reported 3.3.0).
+
 ## [3.2.0] - 2026-06-17
 
 Foundations release. Focused on build/ops infrastructure, MSRV modernization,
