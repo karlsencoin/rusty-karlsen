@@ -122,11 +122,9 @@ impl Address {
             })
             .collect::<Vec<u8>>();
         err?;
-        if address.len() < 8 {
-            return Err(AddressError::BadPayload);
-        }
 
-        let (payload_u5, checksum_u5) = address_u5.split_at(address.len() - 8);
+        let split_at = address.len().checked_sub(8).ok_or(AddressError::BadPayload)?;
+        let (payload_u5, checksum_u5) = address_u5.split_at(split_at);
         let fivebit_prefix = prefix.as_str().as_bytes().iter().copied().map(|c| c & 0x1fu8);
 
         // Convert to number
@@ -138,6 +136,28 @@ impl Address {
         }
 
         let payload_u8 = conv5to8(payload_u5);
-        Ok(Self::new(prefix, payload_u8[0].try_into()?, payload_u8[1..].into()))
+        let (version, payload) = payload_u8.split_first().ok_or(AddressError::BadPayload)?;
+        Self::try_new(prefix, (*version).try_into()?, payload)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{PayloadVec, Version};
+
+    #[test]
+    fn malformed_payloads_return_errors() {
+        // A correct checksum over a payload of the wrong length
+        for len in [0usize, 5, 31, 33, 64] {
+            let address = Address { prefix: Prefix::Mainnet, version: Version::PubKey, payload: PayloadVec::from_vec(vec![0; len]) };
+            assert_eq!(Address::try_from(address.to_string()), Err(AddressError::InvalidPayloadLength { expected: 32, actual: len }));
+        }
+
+        // A correct checksum over no payload at all
+        let prefix = Prefix::Mainnet;
+        let checksum = checksum(&[], prefix.as_str().as_bytes().iter().copied().map(|c| c & 0x1fu8));
+        let encoded = conv8to5(&checksum.to_be_bytes()[3..]).iter().map(|c| CHARSET[*c as usize] as char).collect::<String>();
+        assert_eq!(Address::try_from(format!("{prefix}:{encoded}")), Err(AddressError::BadPayload));
     }
 }

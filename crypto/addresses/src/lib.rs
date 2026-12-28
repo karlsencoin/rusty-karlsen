@@ -46,6 +46,9 @@ pub enum AddressError {
     #[error("The address payload is invalid")]
     BadPayload,
 
+    #[error("The address payload has an invalid length (expected {expected} bytes, got {actual})")]
+    InvalidPayloadLength { expected: usize, actual: usize },
+
     #[error("The address is invalid")]
     InvalidAddress,
 
@@ -229,6 +232,15 @@ impl Address {
             assert_eq!(payload.len(), version.public_key_len());
         }
         Self { prefix, payload: PayloadVec::from_slice(payload), version }
+    }
+
+    /// Fallible version of [`Address::new`]. Must be used whenever the payload originates from untrusted input
+    pub fn try_new(prefix: Prefix, version: Version, payload: &[u8]) -> Result<Self, AddressError> {
+        let expected = version.public_key_len();
+        if !prefix.is_test() && payload.len() != expected {
+            return Err(AddressError::InvalidPayloadLength { expected, actual: payload.len() });
+        }
+        Ok(Self { prefix, payload: PayloadVec::from_slice(payload), version })
     }
 }
 
@@ -641,7 +653,7 @@ mod tests {
     #[cfg(target_arch = "wasm32")]
     use js_sys::Object;
     #[cfg(target_arch = "wasm32")]
-    use wasm_bindgen::{JsValue, __rt::IntoJsResult};
+    use wasm_bindgen::{__rt::IntoJsResult, JsValue};
     #[cfg(target_arch = "wasm32")]
     use wasm_bindgen_test::wasm_bindgen_test;
     #[cfg(target_arch = "wasm32")]
