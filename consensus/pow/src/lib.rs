@@ -63,12 +63,21 @@ impl State {
     #[inline]
     #[must_use]
     /// PRE_POW_HASH || TIME || 32 zero byte padding || NONCE
+    ///
+    /// Headers with an unknown version get the maximal (i.e., the weakest possible) pow value, hence they always
+    /// have level 0 and [`State::check_pow`] rejects them. This function runs over headers received from peers
+    /// (e.g. within pruning proofs) prior to any other validation, so it must never panic.
     pub fn calculate_pow(&self, nonce: u64) -> Uint256 {
         match self.header_version {
             constants::BLOCK_VERSION_KHASHV1 => self.calculate_pow_khashv1(nonce),
             constants::BLOCK_VERSION_KHASHV2 => self.calculate_pow_khashv2plus(nonce),
-            _ => unreachable!("wrong block version: {}", self.header_version), // should never happen because this is checked in pre_ghostdag_validation
+            _ => Uint256::MAX,
         }
+    }
+
+    #[inline]
+    fn is_known_version(&self) -> bool {
+        matches!(self.header_version, constants::BLOCK_VERSION_KHASHV1 | constants::BLOCK_VERSION_KHASHV2)
     }
 
     #[inline]
@@ -76,7 +85,7 @@ impl State {
     pub fn check_pow(&self, nonce: u64) -> (bool, Uint256) {
         let pow = self.calculate_pow(nonce);
         // The pow hash must be less or equal than the claimed target.
-        (pow <= self.target, pow)
+        (self.is_known_version() && pow <= self.target, pow)
     }
 }
 
@@ -103,4 +112,23 @@ pub fn calc_block_level_check_pow(
 pub fn calc_level_from_pow(pow: Uint256, max_block_level: BlockLevel) -> BlockLevel {
     let signed_block_level = max_block_level as i64 - pow.bits() as i64;
     max(signed_block_level, 0) as BlockLevel
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use karlsen_consensus_core::config::params::SIMNET_PARAMS;
+
+    #[test]
+    fn unknown_header_versions_never_pass_pow() {
+        let context = Arc::new(FishHashContext::new(false, None));
+        let mut header: Header = (&SIMNET_PARAMS.genesis).into();
+        header.parents_by_level = vec![vec![header.hash]];
+        header.bits = 0x207fffff; // easiest possible target
+        for version in [0, 3, u16::MAX] {
+            header.version = version;
+            header.finalize();
+            assert_eq!(calc_block_level_check_pow(&header, 225, context.clone()), (0, false));
+        }
+    }
 }
