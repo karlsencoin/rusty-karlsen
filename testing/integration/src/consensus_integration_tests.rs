@@ -2366,3 +2366,252 @@ async fn honest_pruning_proof_import_test() {
     staging.shutdown(staging_handles);
     prover.shutdown(prover_handles);
 }
+
+// ---- Independent audit tests (v3.3.1 / v3.3.2 compatibility). They only use APIs which exist in both versions. ----
+
+fn audit_config(fork: u64, crescendo: bool) -> karlsen_consensus::config::Config {
+    ConfigBuilder::new(MAINNET_PARAMS)
+        .edit_consensus_params(|p| {
+            p.genesis.bits = 0x207fffff;
+            p.genesis.hash = Header::from(&p.genesis).hash;
+            p.khashv2_activation = ForkActivation::new(fork);
+            if crescendo {
+                p.crescendo_activation = ForkActivation::always();
+            }
+            p.prior_difficulty_window_size = 40;
+            p.min_difficulty_window_size = 40;
+            p.timestamp_deviation_tolerance = 10;
+            p.prior_ghostdag_k = 3;
+            p.prior_mergeset_size_limit = 10;
+            p.prior_merge_depth = 10;
+            p.prior_finality_depth = 20;
+            // Above the anticone finalization depth (170 with these params) and, as in mainnet, not a multiple of the finality
+            // depth (otherwise the pruning samples clamp of `expected_header_pruning_point_v2` can deviate from v1)
+            p.prior_pruning_depth = 205;
+            p.crescendo.ghostdag_k = 3;
+            p.crescendo.mergeset_size_limit = 10;
+            p.crescendo.merge_depth = 10;
+            p.crescendo.finality_depth = 20;
+            p.crescendo.pruning_depth = 205;
+            p.max_block_level = 254;
+            p.pruning_proof_m = 5;
+        })
+        .build()
+}
+
+/// Mines a random DAG with real pow. If `duplicate` is set, every block which is expected to have two or more parents at some low
+/// level above 0 repeats one of them instead of listing all. Returns blocks in insertion order and the number of such headers
+async fn audit_mine(
+    prover: &TestConsensus,
+    config: &karlsen_consensus::config::Config,
+    seed: u64,
+    steps: u64,
+    max_width: usize,
+    duplicate: bool,
+) -> (Vec<Block>, usize) {
+    use rand::{rngs::StdRng, Rng, SeedableRng};
+    let mut rng = StdRng::seed_from_u64(seed);
+    let context = TestConsensus::shared_fish_context();
+    let mut tips = vec![config.genesis.hash];
+    let mut all = vec![];
+    let mut duplicates = 0;
+    for step in 0..steps {
+        let mut blocks = vec![];
+        for i in 0..rng.gen_range(1..=max_width) {
+            // Every other step merges all tips, the others select a random subset
+            let mut parents = tips.clone();
+            if step % 2 == 1 && parents.len() > 1 {
+                parents.swap_remove(rng.gen_range(0..parents.len()));
+            }
+            let miner_data = MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![i as u8]);
+            let mut block = prover.build_utxo_valid_block_with_parents(Hash::default(), parents, miner_data, vec![]);
+            // Slower than the target block rate, so the difficulty remains minimal regardless of the width
+            block.header.timestamp = config.genesis.timestamp + (step + 1) * 1000 * (max_width as u64 + 1) + i as u64;
+            let mut min_level = 0;
+            if duplicate {
+                let level = (1..block.header.parents_by_level.len().min(3)).find(|&l| block.header.parents_by_level[l].len() > 1);
+                if let Some(level) = level {
+                    let list = &mut block.header.parents_by_level[level];
+                    let best = list.iter().copied().max_by_key(|&h| prover.get_header(h).unwrap().blue_work).unwrap();
+                    list.fill(best);
+                    min_level = level as u8;
+                    duplicates += 1;
+                }
+            }
+            let state = karlsen_pow::State::new(&block.header, context.clone());
+            block.header.nonce = (0..)
+                .find(|&nonce| {
+                    let (passed, pow) = state.check_pow(nonce);
+                    passed && karlsen_pow::calc_level_from_pow(pow, config.max_block_level) >= min_level
+                })
+                .unwrap();
+            block.header.finalize();
+            blocks.push(block.to_immutable());
+        }
+        for block in blocks {
+            assert!(prover.validate_and_insert_block(block.clone()).virtual_state_task.await.unwrap().is_valid());
+            tips.retain(|t| !block.header.direct_parents().contains(t));
+            tips.push(block.hash());
+            all.push(block);
+        }
+    }
+    (all, duplicates)
+}
+
+async fn audit_wait_for_pruning(consensus: &TestConsensus, min_blue_score: u64) {
+    let start = std::time::Instant::now();
+    while consensus.get_header(consensus.pruning_point()).unwrap().blue_score < min_blue_score {
+        assert!(start.elapsed().as_secs() < 120, "timed out waiting for the pruning point");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+}
+
+/// Imports `proof` and the trusted data of `api` to a staging consensus and syncs all headers up to its sink
+async fn audit_import(
+    proof: &karlsen_consensus_core::pruning::PruningPointProof,
+    api: Arc<karlsen_consensus::consensus::Consensus>,
+    config: &karlsen_consensus::config::Config,
+) -> TestConsensus {
+    let data = api.get_pruning_point_anticone_and_trusted_data().unwrap();
+    let ghostdag: BlockHashMap<ExternalGhostdagData> = (data.ghostdag_blocks.iter().map(|b| (b.hash, b.ghostdag.clone())))
+        .chain(data.daa_window_blocks.iter().map(|b| (b.header.hash, b.ghostdag.clone())))
+        .collect();
+    let mut trusted = data
+        .anticone
+        .iter()
+        .map(|&h| {
+            let block = api.get_block(h).unwrap_or_else(|_| Block::from_header_arc(api.get_header(h).unwrap()));
+            TrustedBlock::new(block, ghostdag[&h].clone())
+        })
+        .collect_vec();
+    trusted.extend(
+        data.daa_window_blocks
+            .iter()
+            .filter(|b| !data.anticone.contains(&b.header.hash))
+            .map(|b| TrustedBlock::new(Block::from_header_arc(b.header.clone()), b.ghostdag.clone())),
+    );
+    let known: std::collections::HashSet<Hash> = trusted.iter().map(|b| b.block.hash()).collect();
+    for tb in trusted.iter_mut() {
+        tb.ghostdag.mergeset_blues.retain(|h| known.contains(h));
+        tb.ghostdag.mergeset_reds.retain(|h| known.contains(h));
+        tb.ghostdag.blues_anticone_sizes.retain(|h, _| known.contains(h));
+        if !known.contains(&tb.ghostdag.selected_parent) {
+            tb.ghostdag.selected_parent = blockhash::ORIGIN;
+        }
+    }
+    trusted.sort_by(|a, b| a.block.header.blue_work.cmp(&b.block.header.blue_work));
+
+    let mut config = config.clone();
+    config.process_genesis = false;
+    let staging = TestConsensus::new(&config);
+    let _handles = staging.init();
+    staging.apply_pruning_proof(proof.clone(), &trusted).unwrap();
+    staging.import_pruning_points(api.pruning_point_headers()).unwrap();
+    for tb in trusted {
+        staging.validate_and_insert_trusted_block(tb).virtual_state_task.await.unwrap();
+    }
+    let mut low = api.pruning_point();
+    let sink = api.get_headers_selected_tip();
+    while low != sink {
+        let (hashes, highest) = api.get_hashes_between(low, sink, 100).unwrap();
+        for hash in hashes {
+            let block = Block::from_header_arc(api.get_header(hash).unwrap());
+            assert!(staging.validate_and_insert_block(block).virtual_state_task.await.unwrap().is_valid());
+        }
+        low = highest;
+    }
+    assert_eq!(staging.get_headers_selected_tip(), sink);
+    staging
+}
+
+fn audit_validate(
+    validator: &TestConsensus,
+    api: &karlsen_consensus::consensus::Consensus,
+) -> karlsen_consensus_core::errors::pruning::PruningImportResult<()> {
+    let work = api.get_header(api.get_headers_selected_tip()).unwrap().blue_work;
+    validator.consensus_clone().validate_pruning_proof(&api.get_pruning_point_proof(), &PruningProofMetadata::new(work))
+}
+
+/// Honest data of many random DAG shapes must be accepted by: a fresh node, a node with an older pruning point (whose own proof
+/// is re-validated in the process), and a second generation fresh node which syncs from a node that was itself synced by proof
+#[tokio::test]
+#[ignore = "long"]
+async fn audit_random_honest_proofs_test() {
+    init_allocator_with_default_settings();
+    let seeds: u64 = std::env::var("AUDIT_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(6);
+    let first: u64 = std::env::var("AUDIT_FIRST_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    for seed in first..first + seeds {
+        // The fork is placed at the past of the pruning point, above it, within its DAA window or never
+        let fork = [150, 0, 260, 330, 1_000_000, 60][seed as usize % 6];
+        let max_width = 1 + (seed as usize % 3);
+        let config = audit_config(fork, false);
+        let prover = TestConsensus::new(&config);
+        let prover_handles = prover.init();
+        let (blocks, _) = audit_mine(&prover, &config, seed, 450, max_width, false).await;
+        audit_wait_for_pruning(&prover, 200).await;
+        let api = prover.consensus_clone();
+        let proof = api.get_pruning_point_proof();
+        let multi = proof.iter().skip(1).flatten().filter(|h| h.parents_by_level.iter().skip(1).any(|p| p.len() > 1)).count();
+        println!(
+            "seed {seed} fork {fork} width {max_width}: {} blocks, level sizes {:?}, {multi} entries with several level parents",
+            blocks.len(),
+            proof.iter().take(8).map(|l| l.len()).collect_vec()
+        );
+
+        let fresh = TestConsensus::new(&config);
+        audit_validate(&fresh, &api).unwrap();
+
+        let stale = TestConsensus::new(&config);
+        let stale_handles = stale.init();
+        for block in blocks.iter().take(blocks.len() * 5 / 10).cloned() {
+            stale.validate_and_insert_block(block).virtual_state_task.await.unwrap();
+        }
+        audit_wait_for_pruning(&stale, 20).await;
+        assert_ne!(stale.pruning_point(), config.genesis.hash);
+        audit_validate(&stale, &api).unwrap();
+
+        let second = audit_import(&proof, api.clone(), &config).await;
+        let second_api = second.consensus_clone();
+        audit_validate(&fresh, &second_api).unwrap();
+        audit_validate(&stale, &second_api).unwrap();
+        // A headers-only node cannot serve trusted data yet, so the second generation proof is used with the original data
+        let _third = audit_import(&second_api.get_pruning_point_proof(), api.clone(), &config).await;
+
+        stale.shutdown(stale_handles);
+        prover.shutdown(prover_handles);
+    }
+}
+
+/// Before Crescendo, `check_indirect_parents` compares the lengths of a level's parents list and verifies that each declared
+/// parent is expected, hence a header which repeats a parent (e.g. [A, A] where [A, B] is expected) is valid by mainnet rules.
+/// Such a header can be part of an honest pruning proof, so the proof must be accepted
+#[tokio::test]
+#[ignore = "long"]
+async fn audit_duplicate_level_parents_proof_test() {
+    init_allocator_with_default_settings();
+    let config = audit_config(150, false);
+    let prover = TestConsensus::new(&config);
+    let prover_handles = prover.init();
+    let (_, duplicates) = audit_mine(&prover, &config, 7, 450, 3, true).await; // Asserts that all blocks are accepted
+    audit_wait_for_pruning(&prover, 200).await;
+    let api = prover.consensus_clone();
+    let in_proof = (api.get_pruning_point_proof().iter().enumerate())
+        .flat_map(|(level, headers)| headers.iter().map(move |h| (level, h)))
+        .filter(|(level, h)| h.parents_by_level.get(*level).is_some_and(|p| !p.iter().all_unique()))
+        .count();
+    println!(
+        "{duplicates} accepted headers with duplicate level parents, {in_proof} entries of the proof have duplicates at their level"
+    );
+    assert!(in_proof > 0);
+
+    let fresh = TestConsensus::new(&config);
+    let result = audit_validate(&fresh, &api);
+    println!("proof validation result: {result:?}");
+    if result.is_ok() {
+        audit_import(&api.get_pruning_point_proof(), api.clone(), &config).await;
+        println!("the data was imported and all headers were synced");
+    }
+    prover.shutdown(prover_handles);
+    result.unwrap();
+}
