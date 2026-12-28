@@ -25,6 +25,9 @@ the data directory format is unchanged and no resync is required.
 - **`txscript`**: output index errors report the number of outputs rather than inputs.
 - **`addressmanager`**: ban expiration tolerates backward system clock changes.
 
+### Security
+- Updated the `h2` HTTP/2 library used by the P2P and gRPC servers to 0.4.21 (RUSTSEC-2026-0258).
+
 ### Ported from rusty-kaspa
 - #980, #1053 (partial), #1096, #1137, #1138 (partial), #1160, #1179 (partial).
   See `docs/decisions/2026-12-28-v3.3.2-upstream-sweep.md`.
