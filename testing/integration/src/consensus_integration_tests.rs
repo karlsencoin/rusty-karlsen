@@ -31,9 +31,11 @@ use karlsen_consensus_core::blockstatus::BlockStatus;
 use karlsen_consensus_core::coinbase::MinerData;
 use karlsen_consensus_core::constants::{BLOCK_VERSION, SOMPI_PER_KARLSEN, STORAGE_MASS_PARAMETER, TRANSIENT_BYTE_TO_MASS_FACTOR};
 use karlsen_consensus_core::errors::block::{BlockProcessResult, RuleError};
+use karlsen_consensus_core::errors::consensus::ConsensusError;
 use karlsen_consensus_core::header::Header;
 use karlsen_consensus_core::mining_rules::MiningRules;
 use karlsen_consensus_core::network::{NetworkId, NetworkType::Mainnet};
+use karlsen_consensus_core::pruning::PruningProofMetadata;
 use karlsen_consensus_core::subnets::SubnetworkId;
 use karlsen_consensus_core::trusted::{ExternalGhostdagData, TrustedBlock};
 use karlsen_consensus_core::tx::{
@@ -2195,4 +2197,172 @@ async fn runtime_sig_op_counting_test() {
     // Test 2: After activation, tx should be accepted as runtime counting only sees 1 executed sig op
     let status = consensus.add_utxo_valid_block_with_parents((index + 1).into(), vec![index.into()], vec![tx]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusUTXOValid)));
+}
+
+/// Queries over headers whose GHOSTDAG data was pruned must return errors (such headers remain valid as part of the pruning proof)
+#[tokio::test]
+async fn pruned_header_queries_test() {
+    init_allocator_with_default_settings();
+    let config = ConfigBuilder::new(MAINNET_PARAMS)
+        .skip_proof_of_work()
+        .edit_consensus_params(|p| {
+            p.prior_ghostdag_k = 2;
+            p.prior_mergeset_size_limit = 2;
+            p.prior_merge_depth = 3;
+            p.prior_finality_depth = 2;
+            p.prior_pruning_depth = 100;
+            p.crescendo.ghostdag_k = 2;
+            p.crescendo.mergeset_size_limit = 2;
+            p.crescendo.merge_depth = 3;
+            p.crescendo.finality_depth = 2;
+            p.crescendo.pruning_depth = 100;
+            // Make sure some blocks have levels higher than 0 and that the proof does not cover the full history
+            p.max_block_level = 254;
+            p.pruning_proof_m = 5;
+        })
+        .build();
+    let consensus = TestConsensus::new(&config);
+    let wait_handles = consensus.init();
+
+    let mut chain = vec![config.genesis.hash];
+    for i in 1..400u64 {
+        consensus.add_utxo_valid_block_with_parents(i.into(), vec![*chain.last().unwrap()], vec![]).await.unwrap();
+        chain.push(i.into());
+    }
+
+    let is_pruned_header = |hash: Hash| {
+        consensus.get_block_status(hash).is_some_and(|status| status.is_valid()) && !consensus.ghostdag_store().has(hash).unwrap()
+    };
+    let start = std::time::Instant::now();
+    while !chain.iter().copied().any(is_pruned_header) {
+        assert!(start.elapsed().as_secs() < 30, "timed out waiting for pruning");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    let sink = consensus.get_sink();
+    let max_blocks = config.mergeset_size_limit().upper_bound() as usize + 1;
+    let api = consensus.consensus_clone();
+    for hash in chain.iter().copied().filter(|&hash| is_pruned_header(hash)) {
+        assert_match!(api.get_hashes_between(hash, sink, max_blocks), Err(ConsensusError::MissingData(_)));
+        assert_match!(api.get_antipast_from_pov(sink, hash, Some(10)), Err(ConsensusError::MissingData(_)));
+        assert_match!(api.estimate_network_hashes_per_second(Some(hash), 1000), Err(ConsensusError::MissingData(_)));
+        assert_match!(api.get_daa_window(hash), Err(ConsensusError::MissingData(_)));
+    }
+
+    // Queries over unpruned data are unaffected
+    assert!(api.get_hashes_between(chain[chain.len() - 5], sink, max_blocks).is_ok());
+
+    consensus.shutdown(wait_handles);
+}
+
+/// Mines a wide DAG with real proof of work across the KarlsenHashV2 fork, lets it get pruned, and verifies that a fresh node
+/// accepts the resulting pruning proof, trusted data and pruning points, and is able to sync on top of them
+#[tokio::test]
+#[ignore = "long"]
+async fn honest_pruning_proof_import_test() {
+    init_allocator_with_default_settings();
+    let mut config = ConfigBuilder::new(MAINNET_PARAMS)
+        .edit_consensus_params(|p| {
+            p.genesis.bits = 0x207fffff;
+            p.genesis.hash = Header::from(&p.genesis).hash;
+            p.khashv2_activation = ForkActivation::new(200);
+            p.prior_difficulty_window_size = 40;
+            p.min_difficulty_window_size = 40;
+            p.timestamp_deviation_tolerance = 10;
+            p.prior_ghostdag_k = 3;
+            p.prior_mergeset_size_limit = 10;
+            p.prior_merge_depth = 10;
+            p.prior_finality_depth = 20;
+            p.prior_pruning_depth = 100;
+            p.crescendo.ghostdag_k = 3;
+            p.crescendo.mergeset_size_limit = 10;
+            p.crescendo.merge_depth = 10;
+            p.crescendo.finality_depth = 20;
+            p.crescendo.pruning_depth = 100;
+            p.max_block_level = 254;
+            p.pruning_proof_m = 5;
+        })
+        .build();
+    let prover = TestConsensus::new(&config);
+    let prover_handles = prover.init();
+    let context = Arc::new(FishHashContext::new(false, None));
+
+    let mut tips = vec![config.genesis.hash];
+    for step in 0..400u64 {
+        // Every third step has two parallel blocks, which are later merged by the next step
+        let mut blocks = vec![];
+        for i in 0..(if step % 3 == 0 { 2 } else { 1 }) {
+            let miner_data = MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![i as u8]);
+            let mut block = prover.build_utxo_valid_block_with_parents(Hash::default(), tips.clone(), miner_data, vec![]);
+            block.header.timestamp = config.genesis.timestamp + (step + 1) * 1000;
+            let state = karlsen_pow::State::new(&block.header, context.clone());
+            block.header.nonce = (0..).find(|&nonce| state.check_pow(nonce).0).unwrap();
+            block.header.finalize();
+            blocks.push(block.to_immutable());
+        }
+        tips = blocks.iter().map(|b| b.hash()).collect();
+        for block in blocks {
+            prover.validate_and_insert_block(block).virtual_state_task.await.unwrap();
+        }
+    }
+    while prover.pruning_point() == config.genesis.hash {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    let api = prover.consensus_clone();
+    let proof = api.get_pruning_point_proof();
+    let versions: std::collections::HashSet<u16> = proof.iter().flatten().map(|h| h.version).collect();
+    assert_eq!(versions.len(), 2 + usize::from(config.genesis.version == 0), "the proof is expected to cross the fork");
+    assert!(proof[1].len() > 1, "the proof is expected to have blocks at higher levels");
+
+    let data = api.get_pruning_point_anticone_and_trusted_data().unwrap();
+    let ghostdag: BlockHashMap<ExternalGhostdagData> = (data.ghostdag_blocks.iter().map(|b| (b.hash, b.ghostdag.clone())))
+        .chain(data.daa_window_blocks.iter().map(|b| (b.header.hash, b.ghostdag.clone())))
+        .collect();
+    let mut trusted = data.anticone.iter().map(|&h| TrustedBlock::new(api.get_block(h).unwrap(), ghostdag[&h].clone())).collect_vec();
+    trusted.extend(
+        data.daa_window_blocks
+            .iter()
+            .filter(|b| !data.anticone.contains(&b.header.hash))
+            .map(|b| TrustedBlock::new(Block::from_header_arc(b.header.clone()), b.ghostdag.clone())),
+    );
+    let known: std::collections::HashSet<Hash> = trusted.iter().map(|b| b.block.hash()).collect();
+    for tb in trusted.iter_mut() {
+        tb.ghostdag.mergeset_blues.retain(|h| known.contains(h));
+        tb.ghostdag.mergeset_reds.retain(|h| known.contains(h));
+        tb.ghostdag.blues_anticone_sizes.retain(|h, _| known.contains(h));
+        if !known.contains(&tb.ghostdag.selected_parent) {
+            tb.ghostdag.selected_parent = blockhash::ORIGIN;
+        }
+    }
+    trusted.sort_by(|a, b| a.block.header.blue_work.cmp(&b.block.header.blue_work));
+
+    // The proof is validated in the context of a fresh node
+    let sink_header = api.get_header(api.get_sink()).unwrap();
+    let fresh = TestConsensus::new(&config);
+    fresh.consensus_clone().validate_pruning_proof(&proof, &PruningProofMetadata::new(sink_header.blue_work)).unwrap();
+
+    // The data is imported into a staging node and the headers above the pruning point are validated on top of it
+    config.process_genesis = false;
+    let staging = TestConsensus::new(&config);
+    let staging_handles = staging.init();
+    staging.apply_pruning_proof(proof.as_ref().clone(), &trusted).unwrap();
+    staging.import_pruning_points(api.pruning_point_headers()).unwrap();
+    for tb in trusted {
+        staging.validate_and_insert_trusted_block(tb).virtual_state_task.await.unwrap();
+    }
+    let mut low = prover.pruning_point();
+    let sink = api.get_sink();
+    while low != sink {
+        let (hashes, highest) = api.get_hashes_between(low, sink, 100).unwrap();
+        for hash in hashes {
+            let block = Block::from_header_arc(api.get_header(hash).unwrap());
+            assert!(staging.validate_and_insert_block(block).virtual_state_task.await.unwrap().is_valid());
+        }
+        low = highest;
+    }
+    assert_eq!(staging.get_headers_selected_tip(), sink);
+
+    staging.shutdown(staging_handles);
+    prover.shutdown(prover_handles);
 }
