@@ -402,7 +402,8 @@ pub fn calc_storage_mass(
         inputs.fold((0u64, 0u64), |(acc_plur, acc_amt), UtxoCell { plurality, amount }| (acc_plur + plurality, acc_amt + amount));
 
     // mean_ins = (Σ amounts) / (Σ plurality)
-    let mean_ins = sum_ins / ins_plurality;
+    // Clamped to 1 since the amounts can sum to less than the plurality (few sompis held by large scripts)
+    let mean_ins = (sum_ins / ins_plurality).max(1);
 
     // arithmetic_ins:  C · (|I| / A(I)) = |I| · (C / mean_ins)
     let arithmetic_ins = ins_plurality.saturating_mul(storm_param / mean_ins);
@@ -725,5 +726,12 @@ mod tests {
             })
             .collect();
         MutableTransaction::with_entries(tx, entries)
+    }
+
+    #[test]
+    fn storage_mass_with_mean_input_below_one_sompi() {
+        let ins = vec![UtxoCell { plurality: 101, amount: 100 }; 11];
+        let outs = vec![UtxoCell { plurality: 1, amount: 550 }; 2];
+        assert!(calc_storage_mass(false, ins.into_iter(), outs.into_iter(), STORAGE_MASS_PARAMETER).is_some());
     }
 }
