@@ -8,7 +8,7 @@ use karlsen_consensus_core::{
     mining_rules::MiningRules,
 };
 use karlsen_consensus_notify::{root::ConsensusNotificationRoot, service::NotifyService};
-use karlsen_core::{core::Core, debug, info, trace};
+use karlsen_core::{core::Core, debug, info, trace, warn};
 use karlsen_core::{karlsend_env::version, task::tick::TickService};
 use karlsen_database::{
     prelude::{CachePolicy, DbWriter, DirectDbWriter, RocksDbPreset},
@@ -550,6 +550,16 @@ do you confirm? (answer y/n or pass --yes to the Karlsend command line to confir
     let inbound_limit = if connect_peers.is_empty() { args.inbound_limit } else { 0 };
     let dns_seeders = if connect_peers.is_empty() && !args.disable_dns_seeding { config.dns_seeders } else { &[] };
 
+    // gRPC listens on all interfaces unless configured otherwise, make sure the operator is aware of it
+    if args.rpclisten.is_none() && !args.disable_grpc {
+        warn!(
+            "gRPC is listening on all network interfaces (port {}) without authentication, since --rpclisten was not set",
+            config.default_rpc_port()
+        );
+        warn!(
+            "Use --rpclisten=127.0.0.1 to accept local connections only, or --rpclisten=0.0.0.0 to keep it open and hide this warning"
+        );
+    }
     let grpc_server_addr = args.rpclisten.unwrap_or(ContextualNetAddress::unspecified()).normalize(config.default_rpc_port());
 
     let core = Arc::new(Core::new());

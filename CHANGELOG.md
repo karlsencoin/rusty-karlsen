@@ -41,6 +41,9 @@ received during the initial headers sync (proof, trusted data, past pruning poin
   See `docs/decisions/2026-12-28-v3.3.2-upstream-sweep.md`.
 
 ### Changed
+- **`karlsend`**: a warning is logged at startup when gRPC listens on all network interfaces because
+  `--rpclisten` was not set. The default itself is unchanged. Use `--rpclisten=127.0.0.1` to accept
+  local connections only, or `--rpclisten=0.0.0.0` to keep it open and hide the warning.
 - Workspace version now matches the release tag (v3.3.1 binaries reported 3.3.0).
 
 ## [3.2.0] - 2026-06-17
