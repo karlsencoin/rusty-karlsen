@@ -201,7 +201,9 @@ impl IbdFlow {
         // is negligible since there are other conditions required for activating an headers proof IBD. The important
         // thing is that we eventually adjust to the longer period.
         let pruning_depth = self.ctx.config.pruning_depth().get(hst_header.daa_score);
-        if relay_header.blue_score >= hst_header.blue_score + pruning_depth && relay_header.blue_work > hst_header.blue_work {
+        if relay_header.blue_score >= hst_header.blue_score.saturating_add(pruning_depth)
+            && relay_header.blue_work > hst_header.blue_work
+        {
             // [Crescendo]: switch to the new *shorter* finality duration only after sufficient time has passed
             // since activation (measured via the new *larger* finality depth).
             // Note: these are not critical execution paths so such estimation heuristics are completely ok in this context.
