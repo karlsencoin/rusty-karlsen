@@ -146,6 +146,17 @@ mod tests {
     use super::*;
     use crate::{PayloadVec, Version};
 
+    /// SEC-02: the Borsh path (wRPC Borsh requests) must not panic on a payload of the wrong length
+    #[test]
+    fn malformed_borsh_payloads_return_errors() {
+        for len in [0usize, 31, 33] {
+            let address = Address { prefix: Prefix::Mainnet, version: Version::PubKey, payload: PayloadVec::from_vec(vec![0; len]) };
+            let bytes = borsh::to_vec(&address).unwrap();
+            let res = std::panic::catch_unwind(|| <Address as borsh::BorshDeserialize>::try_from_slice(&bytes).is_err());
+            assert!(matches!(res, Ok(true)), "deserializing a payload of {len} bytes panicked instead of returning an error");
+        }
+    }
+
     #[test]
     fn malformed_payloads_return_errors() {
         // A correct checksum over a payload of the wrong length
