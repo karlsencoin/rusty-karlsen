@@ -8,8 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [3.3.2] - Unreleased
 
 Stability and hardening release. **All node operators are advised to upgrade.**
-There are no consensus rule changes: v3.3.2 is fully compatible with v3.3.x nodes,
-the data directory format is unchanged and no resync is required.
+There are no consensus rule changes and no hard fork: v3.3.2 accepts the same blocks as v3.3.x
+nodes, the data directory format is unchanged and no resync is required. Checks of the data
+received during the initial headers sync (proof, trusted data, past pruning points) are stricter.
 
 ### Fixed
 - **`addresses`**: malformed address payloads return an error to the caller.
@@ -26,6 +27,13 @@ the data directory format is unchanged and no resync is required.
 - **`addressmanager`**: ban expiration tolerates backward system clock changes.
 
 ### Security
+- **`consensus`**: headers below the pruning point are rejected before their GHOSTDAG data is computed.
+- **`ibd`**: GHOSTDAG data and coinbase payloads of trusted blocks are validated on import.
+- **`p2p`, `grpc`**: the message size limit now also applies to the decompressed size
+  (tonic 0.12.3 with a backport from 0.14, see `vendor/tonic`).
+- **`p2p`**: inbound handshakes run in their own task and are limited to 32 in total and 2 per IP.
+- **`p2p`**: inbound connections from banned addresses are refused.
+- **`rpc`**: malformed Borsh addresses and `scriptPublicKey` JSON objects return an error.
 - Updated the `h2` HTTP/2 library used by the P2P and gRPC servers to 0.4.21 (RUSTSEC-2026-0258).
 
 ### Ported from rusty-kaspa
