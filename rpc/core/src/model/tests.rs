@@ -1096,8 +1096,6 @@ mod mockery {
 
     test!(GetBlockRewardInfoResponse);
 
-
-
     impl Mock for NotifyBlockAddedRequest {
         fn mock() -> Self {
             NotifyBlockAddedRequest { command: Command::Start }

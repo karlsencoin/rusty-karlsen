@@ -485,13 +485,13 @@ impl From<NetworkId> for Params {
 pub const MAINNET_PARAMS: Params = Params {
     dns_seeders: &["mainnet-dnsseed-1.karlsencoin.org", "mainnet-dnsseed-2.karlsencoin.org"],
     fallback_peers: &[
-        "72.62.146.74:42111",     // Frankfurt am Main, Germany (VPS)
-        "46.4.58.220:42111",      // Falkenstein, Germany
-        "142.44.138.30:42111",    // Montreal, Canada
-        "149.50.116.83:42111",    // Warsaw, Poland
-        "78.83.102.26:42111",     // Sofia, Bulgaria
-        "83.78.96.42:42111",      // Lausanne, Switzerland
-        "88.99.173.150:42111",    // Nuremberg, Germany
+        "72.62.146.74:42111",  // Frankfurt am Main, Germany (VPS)
+        "46.4.58.220:42111",   // Falkenstein, Germany
+        "142.44.138.30:42111", // Montreal, Canada
+        "149.50.116.83:42111", // Warsaw, Poland
+        "78.83.102.26:42111",  // Sofia, Bulgaria
+        "83.78.96.42:42111",   // Lausanne, Switzerland
+        "88.99.173.150:42111", // Nuremberg, Germany
     ],
     net: NetworkId::new(NetworkType::Mainnet),
     genesis: GENESIS,

@@ -491,7 +491,6 @@ pub trait RpcApi: Sync + Send + AnySync {
         request: GetBlockRewardInfoRequest,
     ) -> RpcResult<GetBlockRewardInfoResponse>;
 
-
     // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     // Notification API
 
