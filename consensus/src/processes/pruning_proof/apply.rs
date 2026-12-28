@@ -38,10 +38,18 @@ use crate::{
     },
 };
 
-use super::PruningProofManager;
+use super::{PruningProofManager, IMPORT_SCORE_LIMIT};
 
 impl PruningProofManager {
     pub fn apply_proof(&self, mut proof: PruningPointProof, trusted_set: &[TrustedBlock]) -> PruningImportResult<()> {
+        // Proof headers were already validated, but the trusted set was supplied separately so its headers require validation here
+        for tb in trusted_set.iter() {
+            self.validate_imported_header(&tb.block.header)?;
+            if tb.ghostdag.blue_score >= IMPORT_SCORE_LIMIT {
+                return Err(PruningImportError::BlueScoreTooLarge(tb.block.hash(), tb.ghostdag.blue_score, IMPORT_SCORE_LIMIT));
+            }
+        }
+
         let pruning_point_header = proof[0].last().unwrap().clone();
         let pruning_point = pruning_point_header.hash;
 
@@ -69,7 +77,7 @@ impl PruningProofManager {
             level_proof.sort_by(|a, b| a.blue_work.cmp(&b.blue_work));
         });
 
-        self.populate_reachability_and_headers(&proof);
+        self.populate_reachability_and_headers(&proof)?;
 
         {
             let reachability_read = self.reachability_store.read();
@@ -101,6 +109,25 @@ impl PruningProofManager {
                         .collect_vec()
                         .push_if_empty(ORIGIN),
                 );
+
+                if level == 0 {
+                    // GHOSTDAG assumes that level-0 parents form an antichain
+                    let reachability_read = self.reachability_store.read();
+                    for (parent_a, parent_b) in parents.iter().copied().tuple_combinations() {
+                        for (ancestor, descendant) in [(parent_a, parent_b), (parent_b, parent_a)] {
+                            if reachability::is_dag_ancestor_of(&*reachability_read, ancestor, descendant)
+                                .map_err(|err| PruningImportError::PruningProofReachabilityError(header.hash, 0, err.to_string()))?
+                            {
+                                return Err(PruningImportError::PruningProofInvalidParentsRelation(
+                                    header.hash,
+                                    parent_a,
+                                    parent_b,
+                                    0,
+                                ));
+                            }
+                        }
+                    }
+                }
 
                 self.relations_stores.write()[level].insert(header.hash, parents.clone()).unwrap();
 
@@ -147,7 +174,7 @@ impl PruningProofManager {
         Ok(())
     }
 
-    pub fn populate_reachability_and_headers(&self, proof: &PruningPointProof) {
+    pub fn populate_reachability_and_headers(&self, proof: &PruningPointProof) -> PruningImportResult<()> {
         let capacity_estimate = self.estimate_proof_unique_size(proof);
         let mut dag = BlockHashMap::with_capacity(capacity_estimate);
         let mut up_heap = BinaryHeap::with_capacity(capacity_estimate);
@@ -200,6 +227,11 @@ impl PruningProofManager {
             // Find the maximal parent antichain from the possibly redundant set of existing parents
             let mut reachability_parents: Vec<SortableBlock> = Vec::new();
             for parent in parents_in_dag.into_sorted_iter() {
+                // The DAG is traversed by order of blue work, so a parent with greater or equal work was not inserted yet
+                if parent.blue_work >= dag_entry.header.blue_work {
+                    return Err(PruningImportError::PruningProofNonTopologicalParent(hash, parent.hash));
+                }
+
                 if reachability_read.is_dag_ancestor_of_any(parent.hash, &mut reachability_parents.iter().map(|parent| parent.hash)) {
                     continue;
                 }
@@ -237,5 +269,7 @@ impl PruningProofManager {
             drop(reachability_write);
             drop(reachability_relations_write);
         }
+
+        Ok(())
     }
 }

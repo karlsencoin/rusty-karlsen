@@ -16,8 +16,10 @@ use rocksdb::WriteBatch;
 
 use karlsen_consensus_core::{
     blockhash::{self, BlockHashExtensions},
-    config::params::ForkedParam,
+    config::params::{ForkActivation, ForkedParam},
+    constants,
     errors::{
+        block::RuleError,
         consensus::{ConsensusError, ConsensusResult},
         pruning::{PruningImportError, PruningImportResult},
     },
@@ -76,6 +78,9 @@ enum PruningProofManagerInternalError {
 }
 type PruningProofManagerInternalResult<T> = std::result::Result<T, PruningProofManagerInternalError>;
 
+/// Scores claimed by imported headers must be below this limit, which leaves headroom for all subsequent score arithmetic
+const IMPORT_SCORE_LIMIT: u64 = u64::MAX / 2;
+
 struct CachedPruningPointData<T: ?Sized> {
     pruning_point: Hash,
     data: Arc<T>,
@@ -129,12 +134,50 @@ pub struct PruningProofManager {
     pruning_proof_m: u64,
     anticone_finalization_depth: ForkedParam<u64>,
     ghostdag_k: ForkedParam<KType>,
+    max_block_parents: u8,
+    khashv2_activation: ForkActivation,
 
     is_consensus_exiting: Arc<AtomicBool>,
     fish_context: Arc<FishHashContext>,
 }
 
 impl PruningProofManager {
+    /// Validates everything which can be verified over an imported header in isolation. Headers of the pruning proof, the
+    /// trusted set and the past pruning points list are supplied by the syncer and do not pass through the header processor
+    /// prior to being used, hence all of them must be checked here before touching any store.
+    fn validate_imported_header(&self, header: &Header) -> PruningImportResult<()> {
+        if header.hash == self.genesis_hash {
+            return Ok(());
+        }
+        let expected_version = match self.khashv2_activation.is_active(header.daa_score) {
+            true => constants::BLOCK_VERSION_KHASHV2,
+            false => constants::BLOCK_VERSION_KHASHV1,
+        };
+        // The version selects the pow algorithm, so without this check a header could be mined with the retired KarlsenHashV1
+        if header.version != expected_version {
+            return Err(RuleError::WrongBlockVersion(header.version, expected_version).into());
+        }
+        if header.blue_score >= IMPORT_SCORE_LIMIT {
+            return Err(PruningImportError::BlueScoreTooLarge(header.hash, header.blue_score, IMPORT_SCORE_LIMIT));
+        }
+        if header.daa_score >= IMPORT_SCORE_LIMIT {
+            return Err(PruningImportError::DaaScoreTooLarge(header.hash, header.daa_score, IMPORT_SCORE_LIMIT));
+        }
+        // Only genesis has no parents. Note that a parentless header is assigned with the max block level w/o checking its pow
+        let count = header.direct_parents().len();
+        if count == 0 {
+            return Err(PruningImportError::NonGenesisParentlessHeader(header.hash));
+        }
+        if count > self.max_block_parents as usize {
+            return Err(RuleError::TooManyParents(count, self.max_block_parents as usize).into());
+        }
+        // ORIGIN is a virtual hash representing the root of the pruned DAG, it cannot physically appear as a parent
+        if header.parents_by_level.iter().any(|parents| parents.contains(&blockhash::ORIGIN)) {
+            return Err(RuleError::OriginParent.into());
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         db: Arc<DB>,
@@ -149,6 +192,8 @@ impl PruningProofManager {
         pruning_proof_m: u64,
         anticone_finalization_depth: ForkedParam<u64>,
         ghostdag_k: ForkedParam<KType>,
+        max_block_parents: u8,
+        khashv2_activation: ForkActivation,
         is_consensus_exiting: Arc<AtomicBool>,
         fish_context: Arc<FishHashContext>,
     ) -> Self {
@@ -181,6 +226,8 @@ impl PruningProofManager {
             pruning_proof_m,
             anticone_finalization_depth,
             ghostdag_k,
+            max_block_parents,
+            khashv2_activation,
             ghostdag_manager,
 
             is_consensus_exiting,
@@ -197,6 +244,9 @@ impl PruningProofManager {
         let unique_count = pruning_points.iter().map(|h| h.hash).unique().count();
         if unique_count < pruning_points.len() {
             return Err(PruningImportError::DuplicatedPastPruningPoints(pruning_points.len() - unique_count));
+        }
+        for header in pruning_points {
+            self.validate_imported_header(header)?;
         }
         for (i, header) in pruning_points.iter().enumerate() {
             self.past_pruning_points_store.set(i as u64, header.hash).unwrap();
@@ -399,6 +449,9 @@ impl PruningProofManager {
 
     pub fn get_pruning_point_anticone_and_trusted_data(&self) -> ConsensusResult<Arc<PruningPointTrustedData>> {
         let pp = self.pruning_point_store.read().pruning_point().unwrap();
+        if pp == self.genesis_hash {
+            return Err(ConsensusError::GeneralOwned(format!("local pruning point is genesis {}", pp)));
+        }
         let mut cache_lock = self.cached_anticone.lock();
         if let Some(cache) = cache_lock.clone() {
             if cache.pruning_point == pp {
@@ -421,5 +474,69 @@ impl PruningProofManager {
         } else {
             Err(ConsensusError::PruningPointInsufficientDepth)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{consensus::test_consensus::TestConsensus, params::MAINNET_PARAMS};
+    use karlsen_consensus_core::{api::ConsensusApi, config::ConfigBuilder, pruning::PruningProofMetadata};
+
+    /// Each malformed header must be rejected with its own error, both within a proof and within the past pruning points list
+    #[test]
+    fn malformed_imported_headers_are_rejected() {
+        let config = ConfigBuilder::new(MAINNET_PARAMS).build();
+        let test_consensus = TestConsensus::new(&config);
+        let consensus = test_consensus.consensus_clone();
+        let genesis = consensus.get_header(config.genesis.hash).unwrap();
+        let fork = config.khashv2_activation.daa_score();
+
+        let make = |edit: &dyn Fn(&mut Header)| {
+            let mut header = genesis.as_ref().clone();
+            header.version = constants::BLOCK_VERSION_KHASHV2;
+            header.parents_by_level = vec![vec![genesis.hash]];
+            header.bits = 0x207fffff;
+            header.daa_score = fork;
+            header.blue_score = fork;
+            header.blue_work = 1.into();
+            edit(&mut header);
+            header.finalize();
+            Arc::new(header)
+        };
+        let validate = |header: Arc<Header>| {
+            let mut proof = vec![vec![genesis.clone()]; config.max_block_level as usize + 1];
+            proof[0].push(header.clone());
+            let from_proof = consensus.validate_pruning_proof(&proof, &PruningProofMetadata::new(2.into())).unwrap_err();
+            let from_list = consensus.import_pruning_points(vec![genesis.clone(), header]).unwrap_err();
+            assert_eq!(from_proof.to_string(), from_list.to_string());
+            from_proof
+        };
+
+        type E = PruningImportError;
+        type R = RuleError;
+        assert!(matches!(validate(make(&|h| h.version = 3)), E::PruningImportRuleError(R::WrongBlockVersion(3, 2))));
+        // KarlsenHashV1 is valid only below the fork and KarlsenHashV2 only from the fork
+        assert!(matches!(validate(make(&|h| h.version = 1)), E::PruningImportRuleError(R::WrongBlockVersion(1, 2))));
+        assert!(matches!(validate(make(&|h| h.daa_score = fork - 1)), E::PruningImportRuleError(R::WrongBlockVersion(2, 1))));
+        assert!(matches!(validate(make(&|h| h.parents_by_level = vec![])), E::NonGenesisParentlessHeader(_)));
+        assert!(matches!(
+            validate(make(&|h| h.parents_by_level = vec![vec![genesis.hash], vec![blockhash::ORIGIN]])),
+            E::PruningImportRuleError(R::OriginParent)
+        ));
+        assert!(matches!(
+            validate(make(&|h| h.parents_by_level = vec![(1..100u64).map(Hash::from).collect()])),
+            E::PruningImportRuleError(R::TooManyParents(99, _))
+        ));
+        assert!(matches!(validate(make(&|h| h.blue_score = u64::MAX)), E::BlueScoreTooLarge(..)));
+        assert!(matches!(validate(make(&|h| h.daa_score = u64::MAX)), E::DaaScoreTooLarge(..)));
+
+        // A level without any header
+        let mut proof = vec![vec![genesis.clone()]; config.max_block_level as usize + 1];
+        proof[config.max_block_level as usize].clear();
+        assert!(matches!(
+            consensus.validate_pruning_proof(&proof, &PruningProofMetadata::new(2.into())),
+            Err(E::PruningProofNotEnoughHeaders)
+        ));
     }
 }

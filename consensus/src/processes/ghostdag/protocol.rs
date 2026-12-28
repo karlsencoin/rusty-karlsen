@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use karlsen_consensus_core::{
-    blockhash::{self, BlockHashExtensions, BlockHashes},
+    blockhash::{self, BlockHashExtensions, BlockHashes, ORIGIN},
     config::params::ForkedParam,
     BlockHashMap, BlockLevel, BlueWorkType, HashMapCustomHasher,
 };
@@ -20,7 +20,7 @@ use crate::{
     processes::difficulty::{calc_work, level_work},
 };
 
-use super::ordering::*;
+use super::{mergeset::CheckedMergesetError, ordering::*};
 
 #[derive(Clone)]
 pub struct GhostdagManager<T: GhostdagStoreReader, S: RelationsStoreReader, U: ReachabilityService, V: HeaderStoreReader> {
@@ -127,19 +127,40 @@ impl<T: GhostdagStoreReader, S: RelationsStoreReader, U: ReachabilityService, V:
     pub fn ghostdag(&self, parents: &[Hash]) -> GhostdagData {
         assert!(!parents.is_empty(), "genesis must be added via a call to init");
 
+        // Handle the special case of origin children first. This is done prior to parent selection since the
+        // store might not have an entry for ORIGIN (e.g. when importing a pruning proof to a staging consensus)
+        if parents == [ORIGIN] {
+            return GhostdagData::new_with_selected_parent(ORIGIN, 1); // k is only a capacity hint here
+        }
+
         // Run the GHOSTDAG parent selection algorithm
         let selected_parent = self.find_selected_parent(parents.iter().copied());
-        // Handle the special case of origin children first
         if selected_parent.is_origin() {
             // ORIGIN is always a single parent so both blue score and work should remain zero
             return GhostdagData::new_with_selected_parent(selected_parent, 1); // k is only a capacity hint here
         }
+        // Get the mergeset in consensus-agreed topological order (topological here means forward in time from blocks to children)
+        let ordered_mergeset = self.ordered_mergeset_without_selected_parent(selected_parent, parents);
+        self.ghostdag_from_mergeset(selected_parent, ordered_mergeset)
+    }
+
+    /// Same as [`Self::ghostdag`], but verifies that `parents` form an antichain rather than assuming it.
+    /// To be used over headers which did not pass the usual parent relations validation (e.g. pruning proof headers)
+    pub(crate) fn ghostdag_with_checked_parents(&self, parents: &[Hash]) -> Result<GhostdagData, CheckedMergesetError> {
+        assert!(!parents.is_empty(), "genesis must be added via a call to init");
+        let selected_parent = self.find_selected_parent(parents.iter().copied());
+        let mergeset = self.checked_unordered_mergeset_without_selected_parent(selected_parent, parents)?;
+        if selected_parent.is_origin() {
+            return Ok(GhostdagData::new_with_selected_parent(selected_parent, 1));
+        }
+        Ok(self.ghostdag_from_mergeset(selected_parent, self.sort_blocks(mergeset)))
+    }
+
+    fn ghostdag_from_mergeset(&self, selected_parent: Hash, ordered_mergeset: Vec<Hash>) -> GhostdagData {
         // [Crescendo]: get k as function of the selected parent DAA score
         let k = self.k.get(self.headers_store.get_daa_score(selected_parent).unwrap());
         // Initialize new GHOSTDAG block data with the selected parent
         let mut new_block_data = GhostdagData::new_with_selected_parent(selected_parent, k);
-        // Get the mergeset in consensus-agreed topological order (topological here means forward in time from blocks to children)
-        let ordered_mergeset = self.ordered_mergeset_without_selected_parent(selected_parent, parents);
 
         for blue_candidate in ordered_mergeset.iter().cloned() {
             let coloring = self.check_blue_candidate(&new_block_data, blue_candidate, k);

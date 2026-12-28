@@ -190,6 +190,8 @@ impl ConsensusServices {
             params.pruning_proof_m,
             params.anticone_finalization_depth(),
             params.ghostdag_k(),
+            params.max_block_parents().upper_bound(),
+            params.khashv2_activation,
             is_consensus_exiting,
             fish_context,
         ));
