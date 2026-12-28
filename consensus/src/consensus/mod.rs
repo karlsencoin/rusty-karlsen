@@ -459,6 +459,17 @@ impl Consensus {
         }
     }
 
+    /// Validates that a valid block *header* exists for `hash` and that its GHOSTDAG data (along with the co-pruned
+    /// level-0 relations) was not pruned. Higher-level pruning proof headers permanently keep a valid status, hence
+    /// checking the status alone is insufficient for any query which reads GHOSTDAG data.
+    fn validate_block_has_ghostdag(&self, hash: Hash) -> Result<(), ConsensusError> {
+        self.validate_block_exists(hash)?;
+        if !self.ghostdag_store.has(hash).unwrap() {
+            return Err(ConsensusError::MissingData(hash));
+        }
+        Ok(())
+    }
+
     /// Validates that a valid block *header* exists for `hash`
     fn validate_block_exists(&self, hash: Hash) -> Result<(), ConsensusError> {
         if match self.statuses_store.read().get(hash).unwrap_option() {
@@ -957,10 +968,10 @@ impl ConsensusApi for Consensus {
     fn get_hashes_between(&self, low: Hash, high: Hash, max_blocks: usize) -> ConsensusResult<(Vec<Hash>, Hash)> {
         let _guard = self.pruning_lock.blocking_read();
         assert!(max_blocks as u64 > self.config.mergeset_size_limit().upper_bound());
-        self.validate_block_exists(low)?;
-        self.validate_block_exists(high)?;
+        self.validate_block_has_ghostdag(low)?;
+        self.validate_block_has_ghostdag(high)?;
 
-        Ok(self.services.sync_manager.antipast_hashes_between(low, high, Some(max_blocks)))
+        Ok(self.services.sync_manager.antipast_hashes_between(low, high, Some(max_blocks))?)
     }
 
     fn get_header(&self, hash: Hash) -> ConsensusResult<Arc<Header>> {
@@ -974,7 +985,8 @@ impl ConsensusApi for Consensus {
     fn get_antipast_from_pov(&self, hash: Hash, context: Hash, max_traversal_allowed: Option<u64>) -> ConsensusResult<Vec<Hash>> {
         let _guard = self.pruning_lock.blocking_read();
         self.validate_block_exists(hash)?;
-        self.validate_block_exists(context)?;
+        // The traversal starts from `context` and reads its level-0 relations, which are pruned together with GHOSTDAG data
+        self.validate_block_has_ghostdag(context)?;
         Ok(self.services.dag_traversal_manager.antipast(hash, std::iter::once(context), max_traversal_allowed)?)
     }
 
@@ -1137,7 +1149,7 @@ impl ConsensusApi for Consensus {
 
     fn get_daa_window(&self, hash: Hash) -> ConsensusResult<Vec<Hash>> {
         let _guard = self.pruning_lock.blocking_read();
-        self.validate_block_exists(hash)?;
+        self.validate_block_has_ghostdag(hash)?;
         Ok(self
             .services
             .window_manager
@@ -1151,7 +1163,7 @@ impl ConsensusApi for Consensus {
 
     fn get_trusted_block_associated_ghostdag_data_block_hashes(&self, hash: Hash) -> ConsensusResult<Vec<Hash>> {
         let _guard = self.pruning_lock.blocking_read();
-        self.validate_block_exists(hash)?;
+        self.validate_block_has_ghostdag(hash)?;
 
         // In order to guarantee the chain height is at least k, we check that the pruning point is not genesis.
         let pruning_point = self.pruning_point();
@@ -1184,7 +1196,7 @@ impl ConsensusApi for Consensus {
         let _guard = self.pruning_lock.blocking_read();
         match start_hash {
             Some(hash) => {
-                self.validate_block_exists(hash)?;
+                self.validate_block_has_ghostdag(hash)?;
                 let ghostdag_data = self.ghostdag_store.get_data(hash).unwrap();
                 // The selected parent header is used within to check for sampling activation, so we verify its existence first
                 if !self.headers_store.has(ghostdag_data.selected_parent).unwrap() {
