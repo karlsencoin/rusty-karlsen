@@ -685,7 +685,9 @@ impl MiningManager {
                     None
                 } else if mempool.has_transaction(&transaction_id, TransactionQuery::TransactionsOnly) {
                     x.clear_entries();
-                    mempool.populate_mempool_entries(&mut x);
+                    // Impossible outpoints were already rejected upon insertion. If one is ever found here, the
+                    // missing entry is handled by the regular consensus validation path below
+                    let _ = mempool.populate_mempool_entries(&mut x);
                     match x.is_fully_populated() {
                         false => Some(x),
                         true => {

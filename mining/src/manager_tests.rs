@@ -24,7 +24,7 @@ mod tests {
         constants::{MAX_TX_IN_SEQUENCE_NUM, SOMPI_PER_KARLSEN, TX_VERSION},
         errors::tx::TxRuleError,
         mass::{transaction_estimated_serialized_size, NonContextualMasses},
-        subnets::SUBNETWORK_ID_NATIVE,
+        subnets::{SUBNETWORK_ID_COINBASE, SUBNETWORK_ID_NATIVE},
         tx::{
             scriptvec, MutableTransaction, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutpoint,
             TransactionOutput, UtxoEntry,
@@ -42,6 +42,60 @@ mod tests {
 
     const TARGET_TIME_PER_BLOCK: u64 = 1_000;
     const MAX_BLOCK_MASS: u64 = 500_000;
+
+    /// A child which spends an output index its in-mempool parent does not have is rejected
+    #[test]
+    fn test_impossible_outpoint_is_rejected() {
+        let consensus = Arc::new(ConsensusMock::new());
+        let counters = Arc::new(MiningCounters::default());
+        let mining_manager = MiningManager::new(TARGET_TIME_PER_BLOCK, false, MAX_BLOCK_MASS, None, counters);
+        let insert = |tx: Transaction| {
+            into_mempool_result(mining_manager.validate_and_insert_transaction(
+                consensus.as_ref(),
+                tx,
+                Priority::Low,
+                Orphan::Allowed,
+                RbfPolicy::Allowed,
+            ))
+        };
+
+        let parent = create_transaction_with_utxo_entry(0, 0);
+        into_mempool_result(mining_manager.validate_and_insert_mutable_transaction(
+            consensus.as_ref(),
+            parent.clone(),
+            Priority::Low,
+            Orphan::Allowed,
+            RbfPolicy::Allowed,
+        ))
+        .unwrap();
+
+        let mut child = create_transaction(&parent.tx, 1000);
+        child.inputs[0].previous_outpoint = TransactionOutpoint::new(parent.id(), parent.tx.outputs.len() as u32);
+        child.finalize();
+        assert_eq!(insert(child).unwrap_err(), RuleError::RejectImpossibleOutpoint);
+
+        // The mempool remains functional
+        insert(create_transaction(&parent.tx, 1000)).unwrap();
+        assert_eq!(mining_manager.get_all_transactions(TransactionQuery::TransactionsOnly).0.len(), 2);
+    }
+
+    /// Coinbase transactions never enter the mempool
+    #[test]
+    fn test_coinbase_is_rejected() {
+        let consensus = Arc::new(ConsensusMock::new());
+        let counters = Arc::new(MiningCounters::default());
+        let mining_manager = MiningManager::new(TARGET_TIME_PER_BLOCK, false, MAX_BLOCK_MASS, None, counters);
+        let coinbase = Transaction::new(TX_VERSION, vec![], vec![], 0, SUBNETWORK_ID_COINBASE, 0, vec![]);
+        let id = coinbase.id();
+        let result = into_mempool_result(mining_manager.validate_and_insert_transaction(
+            consensus.as_ref(),
+            coinbase,
+            Priority::Low,
+            Orphan::Allowed,
+            RbfPolicy::Allowed,
+        ));
+        assert_eq!(result.unwrap_err(), RuleError::RejectCoinbase(id));
+    }
 
     // test_validate_and_insert_transaction verifies that valid transactions were successfully inserted into the mempool.
     #[test]
