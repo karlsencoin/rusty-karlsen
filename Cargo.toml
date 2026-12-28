@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["vendor/tonic"]
 resolver = "2"
 members = [
     "daemon",
@@ -387,3 +388,8 @@ opt-level = 2
 [workspace.lints.clippy]
 empty_docs = "allow"
 uninlined_format_args = "allow"
+
+# tonic 0.12.3 with a backport of the decompressed message size limit from tonic 0.14.
+# To be removed once upgrading to tonic 0.14
+[patch.crates-io]
+tonic = { path = "vendor/tonic" }

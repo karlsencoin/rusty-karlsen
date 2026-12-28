@@ -745,6 +745,12 @@ impl FlowContext {
 #[async_trait]
 impl ConnectionInitializer for FlowContext {
     async fn initialize_connection(&self, router: Arc<Router>) -> Result<(), ProtocolError> {
+        // We only refuse inbound connections here, since if we got to this stage with a banned outbound peer, it means
+        // the user has explicitly allowed it.
+        if !router.is_outbound() && self.address_manager.lock().is_banned(router.net_address().ip().into()) {
+            return Err(ProtocolError::Other("peer is banned"));
+        }
+
         // Build the handshake object and subscribe to handshake messages
         let mut handshake = KarlsendHandshake::new(&router);
 
