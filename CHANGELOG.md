@@ -26,7 +26,7 @@ received during the initial headers sync (proof, trusted data, past pruning poin
 - **`txscript`**: output index errors report the number of outputs rather than inputs.
 - **`addressmanager`**: ban expiration tolerates backward system clock changes.
 - **`wrpc-client`**: the default public node resolver is now `https://ping.karlsencoin.org`. The previous
-  `karlsencoin.com` resolvers are no longer reachable.
+  resolvers are no longer reachable.
 - **`wallet`**: the default node address uses the Karlsen wRPC port 43110 instead of 17110.
 - **`cli`**: address, block and transaction links open `explorer.karlsencoin.org`.
 - **`wasm`**: the `get-block-reward.js` example loads the Karlsen SDK and defaults to a recent block.
@@ -50,6 +50,8 @@ received during the initial headers sync (proof, trusted data, past pruning poin
 - **`karlsend`**: a warning is logged at startup when gRPC listens on all network interfaces because
   `--rpclisten` was not set. The default itself is unchanged. Use `--rpclisten=127.0.0.1` to accept
   local connections only, or `--rpclisten=0.0.0.0` to keep it open and hide the warning.
+- **`connectionmanager`**: the built-in fallback peers, used when the DNS seeders do not answer, were updated:
+  four unreachable nodes were replaced. Their log lines no longer show a location.
 - Workspace version now matches the release tag (v3.3.1 binaries reported 3.3.0).
 
 ## [3.2.0] - 2026-06-17

@@ -326,25 +326,6 @@ impl ConnectionManager {
         addrs_len
     }
 
-    /// Get the geographic location for a given peer address.
-    /// Returns the location string or "Unknown" if not found.
-    fn get_peer_location(peer: &str) -> &'static str {
-        match peer {
-            "72.82.146.74:42111" => "Frankfurt, Germany",
-            "194.67.186.21:42111" => "Moscow, Russia",
-            "51.77.132.161:42111" => "Roubaix, France",
-            "142.44.138.38:42111" => "Vancouver, Canada",
-            "78.83.102.26:42111" => "Sofia, Bulgaria",
-            "83.78.96.42:42111" => "Berlin, Germany",
-            "88.99.173.150:42111" => "Nürnberg, Germany",
-            "149.58.116.83:42111" => "Warsaw, Poland",
-            "46.4.58.228:42111" => "Prishtina, Kosovo",
-            "212.23.222.231:42111" => "Poland",
-            "76.185.19.41:42111" => "Estero Heights, United States",
-            _ => "Unknown",
-        }
-    }
-
     /// Add fallback peers to the address manager.
     ///
     /// This is used as a backup when DNS seeders are unavailable or fail to return any peers.
@@ -355,9 +336,8 @@ impl ConnectionManager {
         let mut added = 0;
         for peer_str in self.fallback_peers {
             if let Ok(addr) = peer_str.parse::<SocketAddr>() {
-                let location = Self::get_peer_location(peer_str);
                 amgr_lock.add_address(NetAddress::new(addr.ip().into(), addr.port()));
-                info!("Added fallback peer: {} ({})", peer_str, location);
+                info!("Added fallback peer: {}", peer_str);
                 added += 1;
             } else {
                 warn!("Invalid fallback peer address: {}", peer_str);
