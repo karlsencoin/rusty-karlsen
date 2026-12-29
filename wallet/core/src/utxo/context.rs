@@ -262,7 +262,11 @@ impl UtxoContext {
     }
 
     pub(crate) async fn notify_outgoing_transaction(&self, pending_tx: &PendingTransaction) -> Result<()> {
-        let outgoing_tx = self.processor().outgoing().get(&pending_tx.id()).expect("outgoing transaction for notification");
+        // The registration is gone if the connection was lost in the meantime. The transaction
+        // is then discovered by the scan which follows the reconnect.
+        let Some(outgoing_tx) = self.processor().outgoing().get(&pending_tx.id()).map(|tx| tx.clone()) else {
+            return Ok(());
+        };
 
         if pending_tx.is_batch() {
             let record = TransactionRecord::new_batch(self, &outgoing_tx, None)?;
@@ -282,10 +286,12 @@ impl UtxoContext {
 
         let mut context = self.context();
 
-        let outgoing_transaction = context.outgoing.remove(&pending_tx.id()).expect("outgoing transaction");
-        outgoing_transaction.utxo_entries().iter().for_each(|(_, entry)| {
-            context.mature.push(entry.clone());
-        });
+        // The registration is gone if the connection was lost and the context was scanned again
+        if let Some(outgoing_transaction) = context.outgoing.remove(&pending_tx.id()) {
+            outgoing_transaction.utxo_entries().iter().for_each(|(_, entry)| {
+                context.mature.push(entry.clone());
+            });
+        }
 
         Ok(())
     }

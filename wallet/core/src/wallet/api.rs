@@ -428,15 +428,14 @@ impl WalletApi for super::Wallet {
         })
     }
 
-    async fn accounts_bridge_deposit_call(
+    async fn accounts_bridge_deposit_prepare_call(
         self: Arc<Self>,
-        request: AccountsBridgeDepositRequest,
-    ) -> Result<AccountsBridgeDepositResponse> {
-        use crate::account::GenerationNotifier;
+        request: AccountsBridgeDepositPrepareRequest,
+    ) -> Result<AccountsBridgeDepositPrepareResponse> {
         use crate::bridge::{is_valid_solana_address, sign_with_account_address, BridgeDepositIntent};
-        use crate::tx::{PaymentDestination, PaymentOutputs, PendingTransaction};
+        use crate::tx::{Generator, GeneratorSettings, PaymentDestination, PaymentOutputs, Signer};
 
-        let AccountsBridgeDepositRequest {
+        let AccountsBridgeDepositPrepareRequest {
             account_id,
             wallet_secret,
             payment_secret,
@@ -447,7 +446,6 @@ impl WalletApi for super::Wallet {
             priority_fee_sompi,
         } = request;
 
-        // ---- validation before any funds move
         let solana_destination = solana_destination.trim().to_string();
         if !is_valid_solana_address(&solana_destination) {
             return Err(Error::Custom(format!("invalid Solana destination address: {solana_destination}")));
@@ -464,66 +462,38 @@ impl WalletApi for super::Wallet {
         let guard = guard.lock().await;
         let account = self.get_account_by_id(&account_id, &guard).await?.ok_or(Error::AccountNotFound(account_id))?;
 
-        // Pre-flight: prove the secrets can produce a signature before sending,
-        // so a wrong payment secret cannot leave an unsigned deposit behind.
-        let probe_address = account.receive_address()?;
-        sign_with_account_address(
-            account.clone(),
-            wallet_secret.clone(),
-            payment_secret.clone(),
-            &probe_address,
-            "Karlsen Bridge pre-flight",
-            false,
-        )
-        .await?;
+        // A new deposit replaces a prepared one which was not submitted
+        self.inner.prepared_bridge_deposit.lock().unwrap().take();
 
-        // ---- send to the vault, capturing input addresses of every generated transaction
-        let generated: Arc<Mutex<Vec<(TransactionId, Vec<Address>)>>> = Arc::new(Mutex::new(Vec::new()));
-        let notifier: GenerationNotifier = {
-            let generated = generated.clone();
-            Arc::new(move |transaction: &PendingTransaction| {
-                generated.lock().unwrap().push((transaction.id(), transaction.addresses().clone()));
-            })
-        };
-
+        // ---- generate and sign all transactions, nothing is submitted here
+        let keydata = account.prv_key_data(wallet_secret.clone()).await?;
+        let signer = Arc::new(Signer::new(account.clone(), keydata, payment_secret.clone()));
         let destination: PaymentDestination = PaymentOutputs::from((vault_address.clone(), amount_sompi)).into();
-        let abortable = Abortable::new();
-        let (generator_summary, transaction_ids) = account
-            .clone()
-            .send(
-                destination,
-                fee_rate,
-                priority_fee_sompi,
-                None,
-                wallet_secret.clone(),
-                payment_secret.clone(),
-                &abortable,
-                Some(notifier),
-            )
-            .await?;
+        let settings = GeneratorSettings::try_new_with_account(account.clone(), destination, fee_rate, priority_fee_sompi, None)?;
+        let generator = Generator::try_new(settings, Some(signer), None)?;
 
-        // ---- locate the final (vault-paying) transaction and one of its input addresses
-        let final_tx_id = generator_summary
-            .final_transaction_id
-            .or_else(|| transaction_ids.last().cloned())
-            .ok_or_else(|| Error::Custom("bridge deposit produced no transaction".to_string()))?;
-        let signer_address = generated
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(id, _)| *id == final_tx_id)
-            .and_then(|(_, addresses)| addresses.first().cloned())
-            .ok_or_else(|| {
-                Error::Custom(format!(
-                    "bridge deposit {final_tx_id} was submitted but its input address could not be determined; \
-                     keep this transaction id and contact bridge support"
-                ))
-            })?;
+        let mut transactions = vec![];
+        let mut stream = generator.stream();
+        while let Some(transaction) = stream.try_next().await? {
+            transaction.try_sign()?;
+            transactions.push(transaction);
+            yield_executor().await;
+        }
+        let transaction_ids = transactions.iter().map(|transaction| transaction.id()).collect::<Vec<_>>();
 
-        // ---- sign the intent (funds are already sent: errors must carry the tx id)
+        // ---- the final transaction pays the vault, one of its input addresses signs the intent
+        let final_transaction = transactions
+            .last()
+            .filter(|transaction| transaction.is_final())
+            .ok_or_else(|| Error::Custom("bridge deposit produced no payment".to_string()))?;
+        let signer_address = final_transaction
+            .addresses()
+            .first()
+            .cloned()
+            .ok_or_else(|| Error::Custom("bridge deposit has no input address to sign with".to_string()))?;
         let intent = BridgeDepositIntent {
             network_id: network_id.to_string(),
-            karlsen_tx_id: final_tx_id.to_string(),
+            karlsen_tx_id: final_transaction.id().to_string(),
             vault_address: vault_address.to_string(),
             amount_sompi,
             solana_destination,
@@ -531,17 +501,12 @@ impl WalletApi for super::Wallet {
         };
         let intent_message = intent.to_message();
         let (signature, public_key) =
-            sign_with_account_address(account, wallet_secret, payment_secret, &signer_address, &intent_message, false).await.map_err(
-                |err| {
-                    Error::Custom(format!(
-                        "bridge deposit {final_tx_id} was submitted but the intent could not be signed ({err}); \
-                         keep this transaction id and contact bridge support"
-                    ))
-                },
-            )?;
+            sign_with_account_address(account, wallet_secret, payment_secret, &signer_address, &intent_message, false).await?;
 
-        Ok(AccountsBridgeDepositResponse {
-            generator_summary,
+        self.inner.prepared_bridge_deposit.lock().unwrap().replace(transactions);
+
+        Ok(AccountsBridgeDepositPrepareResponse {
+            generator_summary: generator.summary(),
             transaction_ids,
             intent,
             intent_message,
@@ -549,6 +514,33 @@ impl WalletApi for super::Wallet {
             public_key: public_key.serialize().to_vec().to_hex(),
             signature: signature.to_hex(),
         })
+    }
+
+    async fn accounts_bridge_deposit_submit_call(
+        self: Arc<Self>,
+        request: AccountsBridgeDepositSubmitRequest,
+    ) -> Result<AccountsBridgeDepositSubmitResponse> {
+        let AccountsBridgeDepositSubmitRequest { transaction_id } = request;
+
+        let guard = self.guard();
+        let _guard = guard.lock().await;
+
+        // Taken out before the first submission, the prepared transactions can be submitted only once
+        let transactions = self
+            .inner
+            .prepared_bridge_deposit
+            .lock()
+            .unwrap()
+            .take()
+            .filter(|transactions| transactions.last().is_some_and(|transaction| transaction.id() == transaction_id))
+            .ok_or_else(|| Error::Custom(format!("bridge deposit {transaction_id} is not prepared, no payment was made")))?;
+
+        let mut transaction_ids = vec![];
+        for transaction in transactions {
+            transaction_ids.push(transaction.try_submit(&self.rpc_api()).await?);
+            yield_executor().await;
+        }
+        Ok(AccountsBridgeDepositSubmitResponse { transaction_ids })
     }
 
     async fn accounts_pskb_sign_call(self: Arc<Self>, request: AccountsPskbSignRequest) -> Result<AccountsPskbSignResponse> {

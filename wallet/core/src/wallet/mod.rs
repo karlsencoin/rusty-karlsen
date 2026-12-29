@@ -104,6 +104,8 @@ struct Inner {
     wallet_bus: Channel<WalletBusMessage>,
     estimation_abortables: Mutex<HashMap<AccountId, Abortable>>,
     retained_contexts: Mutex<HashMap<String, Arc<Vec<u8>>>>,
+    /// Signed bridge deposit which was prepared but not submitted yet
+    prepared_bridge_deposit: Mutex<Option<Vec<crate::tx::PendingTransaction>>>,
     // Mutex used to protect concurrent access to accounts at the wallet api level
     guard: Arc<AsyncMutex<()>>,
     account_guard: Arc<AsyncMutex<()>>,
@@ -176,6 +178,7 @@ impl Wallet {
                 wallet_bus,
                 estimation_abortables: Mutex::new(HashMap::new()),
                 retained_contexts: Mutex::new(HashMap::new()),
+                prepared_bridge_deposit: Mutex::new(None),
                 guard: Arc::new(AsyncMutex::new(())),
                 account_guard: Arc::new(AsyncMutex::new(())),
             }),
@@ -243,6 +246,7 @@ impl Wallet {
 
     pub async fn reset(self: &Arc<Self>, clear_legacy_cache: bool) -> Result<()> {
         self.utxo_processor().cleanup().await?;
+        self.inner.prepared_bridge_deposit.lock().unwrap().take();
 
         self.select(None).await?;
 

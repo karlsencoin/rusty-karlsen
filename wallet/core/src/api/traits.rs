@@ -419,12 +419,18 @@ pub trait WalletApi: Send + Sync + AnySync {
     /// belongs to the account. The key never leaves the wallet runtime.
     async fn accounts_sign_message_call(self: Arc<Self>, request: AccountsSignMessageRequest) -> Result<AccountsSignMessageResponse>;
 
-    /// wKLS bridge deposit: send to the bridge vault and sign the deposit
-    /// intent with the key of an input address of the final transaction.
-    async fn accounts_bridge_deposit_call(
+    /// First step of a wKLS bridge deposit: sign the payment to the bridge vault and the deposit
+    /// intent, without submitting anything.
+    async fn accounts_bridge_deposit_prepare_call(
         self: Arc<Self>,
-        request: AccountsBridgeDepositRequest,
-    ) -> Result<AccountsBridgeDepositResponse>;
+        request: AccountsBridgeDepositPrepareRequest,
+    ) -> Result<AccountsBridgeDepositPrepareResponse>;
+
+    /// Second step of a wKLS bridge deposit: submit the prepared payment.
+    async fn accounts_bridge_deposit_submit_call(
+        self: Arc<Self>,
+        request: AccountsBridgeDepositSubmitRequest,
+    ) -> Result<AccountsBridgeDepositSubmitResponse>;
 
     /// Wrapper around [`accounts_pskb_sign()`](Self::accounts_pskb_sign_call)
     async fn accounts_pskb_sign(self: Arc<Self>, request: AccountsPskbSignRequest) -> Result<AccountsPskbSignResponse> {

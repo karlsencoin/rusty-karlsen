@@ -107,8 +107,7 @@ mod tests {
     use super::*;
 
     // Standard public BIP39 test vector. Holds no value we care about.
-    const TEST_MNEMONIC: &str =
-        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    const TEST_MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
     #[test]
     fn private_keys_match_public_derivation() {

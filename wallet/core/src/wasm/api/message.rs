@@ -1553,16 +1553,17 @@ try_from!(args: AccountsSignMessageResponse, IAccountsSignMessageResponse, {
 // ---
 
 declare! {
-    IAccountsBridgeDepositRequest,
+    IAccountsBridgeDepositPrepareRequest,
     r#"
     /**
-     * wKLS bridge deposit: sends `amountSompi` to the bridge vault and signs
-     * the deposit intent with the key of an input address of the final
-     * transaction. The result is posted to the bridge daemon.
+     * First step of a wKLS bridge deposit: signs the payment of `amountSompi` to the
+     * bridge vault and the deposit intent, with the key of an input address of the final
+     * transaction. Nothing is submitted: store the signed intent first, then submit the
+     * payment with {@link Wallet.accountsBridgeDepositSubmit}.
      *
      * @category Wallet API
      */
-    export interface IAccountsBridgeDepositRequest {
+    export interface IAccountsBridgeDepositPrepareRequest {
         /**
          * Hex identifier of the account.
          */
@@ -1599,7 +1600,7 @@ declare! {
     "#,
 }
 
-try_from! ( args: IAccountsBridgeDepositRequest, AccountsBridgeDepositRequest, {
+try_from! ( args: IAccountsBridgeDepositPrepareRequest, AccountsBridgeDepositPrepareRequest, {
     let account_id = args.get_account_id("accountId")?;
     let wallet_secret = args.get_secret("walletSecret")?;
     let payment_secret = args.try_get_secret("paymentSecret")?;
@@ -1608,7 +1609,7 @@ try_from! ( args: IAccountsBridgeDepositRequest, AccountsBridgeDepositRequest, {
     let solana_destination = args.get_string("solanaDestination")?;
     let fee_rate = args.get_f64("feeRate").ok();
     let priority_fee_sompi = args.get::<IFees>("priorityFeeSompi")?.try_into()?;
-    Ok(AccountsBridgeDepositRequest {
+    Ok(AccountsBridgeDepositPrepareRequest {
         account_id,
         wallet_secret,
         payment_secret,
@@ -1621,7 +1622,7 @@ try_from! ( args: IAccountsBridgeDepositRequest, AccountsBridgeDepositRequest, {
 });
 
 declare! {
-    IAccountsBridgeDepositResponse,
+    IAccountsBridgeDepositPrepareResponse,
     r#"
     /**
      * Deposit intent fields (all strings except amountSompi / timestampMs).
@@ -1641,13 +1642,13 @@ declare! {
      *
      * @category Wallet API
      */
-    export interface IAccountsBridgeDepositResponse {
+    export interface IAccountsBridgeDepositPrepareResponse {
         /**
          * Summary produced by the transaction generator.
          */
         generatorSummary : GeneratorSummary;
         /**
-         * Hex identifiers of all submitted transactions (the last one pays the vault).
+         * Hex identifiers of all signed transactions (the last one pays the vault).
          */
         transactionIds : HexString[];
         /**
@@ -1674,7 +1675,7 @@ declare! {
     "#,
 }
 
-try_from!(args: AccountsBridgeDepositResponse, IAccountsBridgeDepositResponse, {
+try_from!(args: AccountsBridgeDepositPrepareResponse, IAccountsBridgeDepositPrepareResponse, {
     let intent = js_sys::Object::new();
     intent.set("networkId", &args.intent.network_id.clone().into())?;
     intent.set("karlsenTxId", &args.intent.karlsen_tx_id.clone().into())?;
@@ -1683,7 +1684,7 @@ try_from!(args: AccountsBridgeDepositResponse, IAccountsBridgeDepositResponse, {
     intent.set("solanaDestination", &args.intent.solana_destination.clone().into())?;
     intent.set("timestampMs", &js_sys::BigInt::from(args.intent.timestamp_ms).into())?;
 
-    let response = IAccountsBridgeDepositResponse::default();
+    let response = IAccountsBridgeDepositPrepareResponse::default();
     response.set("generatorSummary", &GeneratorSummary::from(args.generator_summary).into())?;
     response.set("transactionIds", &to_value(&args.transaction_ids)?)?;
     response.set("intent", &intent.into())?;
@@ -1691,6 +1692,59 @@ try_from!(args: AccountsBridgeDepositResponse, IAccountsBridgeDepositResponse, {
     response.set("signerAddress", &args.signer_address.into())?;
     response.set("publicKey", &args.public_key.into())?;
     response.set("signature", &args.signature.into())?;
+    Ok(response)
+});
+
+// ---
+
+declare! {
+    IAccountsBridgeDepositSubmitRequest,
+    r#"
+    /**
+     * Second step of a wKLS bridge deposit: submits the prepared payment.
+     *
+     * If the connection to the node is lost the same signed transaction is submitted again.
+     * An error with the text "may have been sent" means that its status is still unknown; any
+     * other error means that no payment was made.
+     *
+     * @category Wallet API
+     */
+    export interface IAccountsBridgeDepositSubmitRequest {
+        /**
+         * `intent.karlsenTxId` returned by {@link Wallet.accountsBridgeDepositPrepare}.
+         */
+        transactionId : HexString;
+    }
+    "#,
+}
+
+try_from! ( args: IAccountsBridgeDepositSubmitRequest, AccountsBridgeDepositSubmitRequest, {
+    let transaction_id = args
+        .get_string("transactionId")?
+        .parse()
+        .map_err(|err| Error::Custom(format!("invalid transactionId: {err}")))?;
+    Ok(AccountsBridgeDepositSubmitRequest { transaction_id })
+});
+
+declare! {
+    IAccountsBridgeDepositSubmitResponse,
+    r#"
+    /**
+     *
+     * @category Wallet API
+     */
+    export interface IAccountsBridgeDepositSubmitResponse {
+        /**
+         * Hex identifiers of all submitted transactions (the last one pays the vault).
+         */
+        transactionIds : HexString[];
+    }
+    "#,
+}
+
+try_from!(args: AccountsBridgeDepositSubmitResponse, IAccountsBridgeDepositSubmitResponse, {
+    let response = IAccountsBridgeDepositSubmitResponse::default();
+    response.set("transactionIds", &to_value(&args.transaction_ids)?)?;
     Ok(response)
 });
 

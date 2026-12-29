@@ -535,12 +535,15 @@ pub struct AccountsSignMessageResponse {
     pub signature: String,
 }
 
-/// wKLS bridge deposit: pays `amount_sompi` to `vault_address` and signs a
-/// deposit intent binding the final transaction to `solana_destination`
-/// with the key of one of that transaction's input addresses.
+/// First step of a wKLS bridge deposit: signs, but does not submit, the transactions paying
+/// `amount_sompi` to `vault_address` and a deposit intent binding the final transaction to
+/// `solana_destination` with the key of one of that transaction's input addresses.
+///
+/// The caller stores the signed intent before the payment is submitted with
+/// [`AccountsBridgeDepositSubmitRequest`], so that a deposit can never end up without its intent.
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AccountsBridgeDepositRequest {
+pub struct AccountsBridgeDepositPrepareRequest {
     pub account_id: AccountId,
     pub wallet_secret: Secret,
     pub payment_secret: Option<Secret>,
@@ -553,8 +556,9 @@ pub struct AccountsBridgeDepositRequest {
 
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AccountsBridgeDepositResponse {
+pub struct AccountsBridgeDepositPrepareResponse {
     pub generator_summary: GeneratorSummary,
+    /// Ids of the signed transactions, the last one pays the vault.
     pub transaction_ids: Vec<TransactionId>,
     pub intent: crate::bridge::BridgeDepositIntent,
     /// Exact signed text: `BRIDGE_INTENT_PREFIX` + canonical JSON of `intent`.
@@ -564,6 +568,20 @@ pub struct AccountsBridgeDepositResponse {
     pub public_key: String,
     /// Hex-encoded 64 byte Schnorr signature of `intent_message`.
     pub signature: String,
+}
+
+/// Second step of a wKLS bridge deposit: submits the prepared transactions.
+#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsBridgeDepositSubmitRequest {
+    /// Id of the final transaction, i.e. `karlsen_tx_id` of the prepared intent.
+    pub transaction_id: TransactionId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsBridgeDepositSubmitResponse {
+    pub transaction_ids: Vec<TransactionId>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]

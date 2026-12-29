@@ -76,6 +76,11 @@ pub enum Error {
     #[error("Wallet is not connected")]
     NotConnected,
 
+    /// The connection was lost after a payment had been handed to the node. It must not be
+    /// repeated before its status is known. The wording is parsed by wallet applications.
+    #[error("transaction {0} may have been sent ({1})")]
+    TransactionStatusUnknown(karlsen_consensus_core::tx::TransactionId, String),
+
     #[error("No network selected. Please use `network (mainnet|testnet-1|testnet-11)` to select a network.")]
     MissingNetworkId,
 

@@ -11,6 +11,7 @@ use karlsen_notify::subscription::{MutationPolicies, UtxosChangedMutationPolicy}
 use karlsen_rpc_core::api::ctl::RpcCtl;
 use karlsen_rpc_core::{api::connection::DynRpcConnection, api::rpc::RpcApi, *};
 use karlsen_rpc_core::{notify::connection::ChannelConnection, RpcResult};
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 pub type RpcCoreNotifier = Notifier<Notification, ChannelConnection>;
@@ -25,6 +26,9 @@ pub struct RpcCoreMock {
     ctl: RpcCtl,
     core_notifier: Arc<RpcCoreNotifier>,
     _sync_receiver: Receiver<()>,
+    /// Scripted replies to `submit_transaction_call`, in order
+    submit_replies: Mutex<VecDeque<RpcResult<()>>>,
+    submitted: Mutex<Vec<RpcTransaction>>,
 }
 
 impl RpcCoreMock {
@@ -41,7 +45,23 @@ impl RpcCoreMock {
             policies,
             Some(sync_sender),
         ));
-        Self { core_notifier, _sync_receiver: sync_receiver, ctl: RpcCtl::new() }
+        Self {
+            core_notifier,
+            _sync_receiver: sync_receiver,
+            ctl: RpcCtl::new(),
+            submit_replies: Default::default(),
+            submitted: Default::default(),
+        }
+    }
+
+    pub fn with_submit_replies(self, replies: impl IntoIterator<Item = RpcResult<()>>) -> Self {
+        self.submit_replies.lock().unwrap().extend(replies);
+        self
+    }
+
+    /// Transactions received by `submit_transaction_call`
+    pub fn submitted(&self) -> Vec<RpcTransaction> {
+        self.submitted.lock().unwrap().clone()
     }
 
     pub fn core_notifier(&self) -> Arc<RpcCoreNotifier> {
@@ -214,9 +234,12 @@ impl RpcApi for RpcCoreMock {
     async fn submit_transaction_call(
         &self,
         _connection: Option<&DynRpcConnection>,
-        _request: SubmitTransactionRequest,
+        request: SubmitTransactionRequest,
     ) -> RpcResult<SubmitTransactionResponse> {
-        Err(RpcError::NotImplemented)
+        let transaction_id = karlsen_consensus_core::tx::Transaction::try_from(request.transaction.clone())?.id();
+        self.submitted.lock().unwrap().push(request.transaction);
+        let reply = self.submit_replies.lock().unwrap().pop_front().unwrap_or(Err(RpcError::NotImplemented));
+        reply.map(|_| SubmitTransactionResponse { transaction_id })
     }
 
     async fn get_block_call(&self, _connection: Option<&DynRpcConnection>, _request: GetBlockRequest) -> RpcResult<GetBlockResponse> {

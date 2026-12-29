@@ -28,8 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let master = ExtendedPrivateKey::<SecretKey>::new(seed)?;
 
     // m/44'/972/{account}' via the gen0 implementation.
-    let (account_key, attrs) =
-        WalletDerivationManagerV0::derive_extended_key_from_master_key(master, false, account_index)?;
+    let (account_key, attrs) = WalletDerivationManagerV0::derive_extended_key_from_master_key(master, false, account_index)?;
 
     for (label, address_type) in [("receive", AddressType::Receive), ("change", AddressType::Change)] {
         let type_index = address_type.index();

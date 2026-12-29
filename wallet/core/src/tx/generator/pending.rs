@@ -14,6 +14,23 @@ use karlsen_consensus_core::sign::{sign_input, sign_with_multiple_v2, Signed};
 use karlsen_consensus_core::tx::{SignableTransaction, Transaction, TransactionId, TransactionInput, TransactionOutput};
 use karlsen_rpc_core::{RpcTransaction, RpcTransactionId};
 
+/// Number of attempts to submit the same signed transaction again after the reply of the node was lost.
+const RESUBMIT_ATTEMPTS: usize = 10;
+/// Delay between these attempts, leaves time for the RPC client to reconnect.
+const RESUBMIT_INTERVAL: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 2000 });
+
+/// Whether the node refused the transaction. Any other error (timeout, disconnect, etc.)
+/// leaves open if the node has received it.
+fn is_rejection(message: &str) -> bool {
+    message.contains("Rejected transaction")
+}
+
+/// Whether the node refused the transaction because it already has it.
+fn is_known_to_node(message: &str) -> bool {
+    is_rejection(message)
+        && (message.contains("was already accepted by the consensus") || message.contains("is already in the mempool"))
+}
+
 pub(crate) struct PendingTransactionInner {
     /// Generator that produced the transaction
     pub(crate) generator: Generator,
@@ -213,13 +230,26 @@ impl PendingTransaction {
         // if we are running under UtxoProcessor
         if let Some(utxo_context) = self.inner.generator.source_utxo_context() {
             // lock UtxoProcessor notification ingest
-            let _lock = utxo_context.processor().notification_lock().await;
+            let lock = utxo_context.processor().notification_lock().await;
 
             // register pending UTXOs with UtxoProcessor
             utxo_context.register_outgoing_transaction(self).await?;
 
             // try to submit transaction
-            match rpc.submit_transaction(rpc_transaction, false).await {
+            let mut result = rpc.submit_transaction(rpc_transaction, false).await.map_err(Error::from);
+            let _lock = match &result {
+                Err(error) if !is_rejection(&error.to_string()) => {
+                    // the node might have received the transaction: release the lock, since the
+                    // UtxoProcessor has to process the reconnect, and find out
+                    let reason = error.to_string();
+                    drop(lock);
+                    result = self.resubmit(rpc, reason).await;
+                    utxo_context.processor().notification_lock().await
+                }
+                _ => lock,
+            };
+
+            match result {
                 Ok(id) => {
                     // on successful submit, create a notification
                     utxo_context.notify_outgoing_transaction(self).await?;
@@ -228,12 +258,41 @@ impl PendingTransaction {
                 Err(error) => {
                     // in case of failure, remove transaction UTXOs from the consumed list
                     utxo_context.cancel_outgoing_transaction(self).await?;
-                    Err(error.into())
+                    Err(error)
                 }
             }
         } else {
             // No UtxoProcessor present (API etc)
             Ok(rpc.submit_transaction(rpc_transaction, false).await?)
+        }
+    }
+
+    /// Submits the same signed transaction again after the reply of the node was lost. This can not pay
+    /// twice, since the transaction spends the same UTXOs and has the same id.
+    async fn resubmit(&self, rpc: &Arc<DynRpcApi>, mut reason: String) -> Result<RpcTransactionId> {
+        for _ in 0..RESUBMIT_ATTEMPTS {
+            workflow_core::task::sleep(RESUBMIT_INTERVAL).await;
+            match rpc.submit_transaction(self.rpc_transaction(), false).await {
+                Ok(id) => return Ok(id),
+                Err(error) => {
+                    let message = error.to_string();
+                    if is_known_to_node(&message) {
+                        return Ok(self.id());
+                    }
+                    let rejected = is_rejection(&message);
+                    reason = message;
+                    if rejected {
+                        // The inputs may have been spent by this very transaction
+                        break;
+                    }
+                }
+            }
+        }
+        if self.is_final() {
+            Err(Error::TransactionStatusUnknown(self.id(), reason))
+        } else {
+            // The final transaction, which is the one with the payment, was not generated yet
+            Err(Error::Custom(format!("no payment was made, preparing the funds failed ({reason})")))
         }
     }
 
@@ -439,4 +498,82 @@ impl PendingTransaction {
         // *self.inner.signable_tx.lock().unwrap() = mutable_tx;
     }
     */
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::RpcCoreMock;
+    use crate::tx::generator::test::{change_address, make_generator, output_address};
+    use crate::tx::{Fees, PaymentOutputs};
+    use karlsen_rpc_core::{RpcError, RpcResult};
+
+    fn lost() -> RpcResult<()> {
+        Err(RpcError::RpcSubsystem("WebSocket disconnected".to_string()))
+    }
+
+    fn rejected(id: TransactionId, reason: &str) -> RpcResult<()> {
+        // same nesting as with a wRPC client
+        let reply = RpcError::RejectedTransaction(id, format!("Rejected transaction {id}: {reason}"));
+        Err(RpcError::RpcSubsystem(format!("RPC response error Text({:?})", reply.to_string())))
+    }
+
+    fn payment() -> PendingTransaction {
+        let network_id = NetworkId::with_suffix(NetworkType::Testnet, 1);
+        let destination = PaymentOutputs::from((output_address(network_id.into()), 100_000_000)).into();
+        make_generator(network_id, &[10.0; 4], &[], None, Fees::SenderPays(0), change_address, destination)
+            .unwrap()
+            .generate_transaction()
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn resubmit(tx: &PendingTransaction, replies: Vec<RpcResult<()>>) -> (Result<RpcTransactionId>, Vec<RpcTransaction>) {
+        let mock = Arc::new(RpcCoreMock::new().with_submit_replies(replies));
+        let rpc: Arc<DynRpcApi> = mock.clone();
+        (tx.resubmit(&rpc, "RPC request timeout".to_string()).await, mock.submitted())
+    }
+
+    #[tokio::test]
+    async fn lost_reply_is_resolved_by_submitting_the_same_transaction() {
+        let tx = payment();
+        let id = tx.id();
+        for last in [
+            Ok(()),
+            rejected(id, &format!("transaction {id} is already in the mempool")),
+            rejected(id, &format!("transaction {id} was already accepted by the consensus")),
+        ] {
+            let (result, submitted) = resubmit(&tx, vec![lost(), lost(), last]).await;
+            assert_eq!(result.unwrap(), id);
+            assert_eq!(submitted.len(), 3);
+            assert!(submitted.into_iter().all(|rpc_tx| Transaction::try_from(rpc_tx).unwrap().id() == id));
+        }
+    }
+
+    #[tokio::test]
+    async fn unresolved_payment_is_reported_with_its_id() {
+        let tx = payment();
+        let id = tx.id();
+
+        // The node never comes back
+        let (result, submitted) = resubmit(&tx, (0..RESUBMIT_ATTEMPTS).map(|_| lost()).collect()).await;
+        assert!(matches!(result, Err(Error::TransactionStatusUnknown(unknown, _)) if unknown == id));
+        assert_eq!(submitted.len(), RESUBMIT_ATTEMPTS);
+
+        // The inputs are gone, most likely spent by the transaction itself
+        let (result, submitted) = resubmit(&tx, vec![rejected(id, "transaction is an orphan where orphan is disallowed")]).await;
+        let error = result.unwrap_err();
+        assert!(matches!(error, Error::TransactionStatusUnknown(unknown, _) if unknown == id));
+        assert!(error.to_string().starts_with(&format!("transaction {id} may have been sent")));
+        assert_eq!(submitted.len(), 1);
+    }
+
+    #[test]
+    fn rejections_are_told_from_lost_replies() {
+        let id = TransactionId::from_bytes([7; 32]);
+        assert!(is_rejection(&rejected(id, "fees are too low").unwrap_err().to_string()));
+        assert!(!is_known_to_node(&rejected(id, "fees are too low").unwrap_err().to_string()));
+        assert!(!is_rejection(&lost().unwrap_err().to_string()));
+        assert!(!is_known_to_node("is already in the mempool"));
+    }
 }
