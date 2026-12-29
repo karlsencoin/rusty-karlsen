@@ -21,6 +21,10 @@ jobs:
             TARGET: macos/aarch64
     name: Building, ${{ matrix.TARGET }}
     steps:
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+
       - name: Fix CRLF on Windows
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false

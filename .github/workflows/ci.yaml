@@ -280,6 +280,9 @@ jobs:
     # Pinned: the musl toolchain sources do not build with the compiler of newer images
     runs-on: ubuntu-24.04
     steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+
       - name: Checkout sources
         uses: actions/checkout@v4
 

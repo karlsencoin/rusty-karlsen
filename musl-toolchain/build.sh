@@ -48,6 +48,8 @@ if [ ! -d "$HOME/x-tools" ] || [ ! -f "$PRESET_HASH_FILE" ] || [ "$(cat $PRESET_
   echo "Build result:"
   if [ $status -eq 0 ]; then
     echo "Build succeeded"
+    # Remove the intermediate files, they take several GB of disk space
+    rm -rf .build build.log
     ls -la $HOME/x-tools
     # Store the current hash of preset.sh after successful build
     echo "$CURRENT_PRESET_HASH" > "$PRESET_HASH_FILE"    
