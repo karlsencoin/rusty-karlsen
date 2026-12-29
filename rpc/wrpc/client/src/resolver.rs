@@ -31,9 +31,9 @@ pub struct ResolverGroup {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResolverConfig {
-    #[serde(rename = "group")]
+    #[serde(rename = "group", default)]
     groups: Vec<ResolverGroup>,
-    #[serde(rename = "resolver")]
+    #[serde(rename = "resolver", default)]
     resolvers: Vec<ResolverRecord>,
 }
 
@@ -84,7 +84,7 @@ impl Inner {
 ///
 /// # Resolver - a client for obtaining public Karlsen wRPC endpoints.
 ///
-/// This client operates against [Kaspa Resolver](https://github.com/aspectron/kaspa-resolver) service
+/// This client operates against a service compatible with [Kaspa Resolver](https://github.com/aspectron/kaspa-resolver)
 /// that provides load-balancing and failover capabilities for Karlsen wRPC endpoints. The default
 /// configuration allows access to public Karlsen nodes, while custom configurations can be supplied
 /// if you are running your own custom Karlsen node cluster.
@@ -219,7 +219,8 @@ mod tests {
 
     #[test]
     fn test_resolver_config_2() {
-        let _urls = try_parse_resolvers(RESOLVER_CONFIG).expect("TOML: Unable to parse RPC Resolver list");
-        // println!("{:#?}", urls);
+        let urls = try_parse_resolvers(RESOLVER_CONFIG).expect("TOML: Unable to parse RPC Resolver list");
+        assert!(!urls.is_empty(), "at least one public resolver must be enabled");
+        assert!(urls.iter().all(|url| url.starts_with("https://")), "public resolvers must use TLS: {urls:?}");
     }
 }
