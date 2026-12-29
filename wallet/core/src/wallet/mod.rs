@@ -144,7 +144,7 @@ impl Wallet {
     pub fn try_with_wrpc(store: Arc<dyn Interface>, resolver: Option<Resolver>, network_id: Option<NetworkId>) -> Result<Wallet> {
         let rpc_client = Arc::new(KarlsenRpcClient::new_with_args(
             WrpcEncoding::Borsh,
-            Some("wrpc://127.0.0.1:17110"),
+            Some("wrpc://127.0.0.1:43110"),
             resolver,
             network_id,
             None,

@@ -1,13 +1,14 @@
 // @ts-ignore
 globalThis.WebSocket = require("websocket").w3cwebsocket; // W3C WebSocket module shim
 
-const kaspa = require("../../../../nodejs/kaspa");
-const { RpcClient, Encoding, Resolver } = kaspa;
+const karlsen = require("../../../../nodejs/karlsen");
+const { RpcClient, Encoding, Resolver } = karlsen;
 
-kaspa.initConsolePanicHook();
+karlsen.initConsolePanicHook();
 
-const BLOCK_HASH =
-  "ab36f709e83bf6ba66e9516cbf02b9a9848a1b913e7c59cd5010e90928a27e22";
+// Usage: node get-block-reward.js [block hash]
+// The node must hold the block, i.e. pruned nodes only know recent blocks.
+let blockHash = process.argv[2];
 
 (async () => {
   const rpc = new RpcClient({
@@ -22,10 +23,17 @@ const BLOCK_HASH =
   console.log(`Connected to ${rpc.url}`);
 
   try {
-    console.log("Querying block reward for block:", BLOCK_HASH);
+    if (!blockHash) {
+      // Use a selected parent of the sink, since the sink itself has not been merged yet
+      const { sink } = await rpc.getSink();
+      const { block } = await rpc.getBlock({ hash: sink, includeTransactions: false });
+      blockHash = block.verboseData.selectedParentHash;
+    }
+
+    console.log("Querying block reward for block:", blockHash);
 
     const rewardInfo = await rpc.getBlockRewardInfo({
-      hash: BLOCK_HASH,
+      hash: blockHash,
     });
 
     console.log({ rewardInfo });
