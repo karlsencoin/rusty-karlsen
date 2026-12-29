@@ -25,6 +25,12 @@ received during the initial headers sync (proof, trusted data, past pruning poin
 - **`consensus`**: storage mass calculation handles mean input values below one sompi.
 - **`txscript`**: output index errors report the number of outputs rather than inputs.
 - **`addressmanager`**: ban expiration tolerates backward system clock changes.
+- **`wrpc-client`**: the default public node resolver is now `https://ping.karlsencoin.org`. The previous
+  `karlsencoin.com` resolvers are no longer reachable.
+- **`wallet`**: the default node address uses the Karlsen wRPC port 43110 instead of 17110.
+- **`cli`**: address, block and transaction links open `explorer.karlsencoin.org`.
+- **`wasm`**: the `get-block-reward.js` example loads the Karlsen SDK and defaults to a recent block.
+- Documentation and package metadata link to the `karlsencoin` GitHub organization.
 
 ### Security
 - **`consensus`**: headers below the pruning point are rejected before their GHOSTDAG data is computed.

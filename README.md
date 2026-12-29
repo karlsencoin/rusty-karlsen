@@ -1,10 +1,10 @@
 # Karlsen On Rust
 
-[![Build Status](https://github.com/karlsen-network/rusty-karlsen/actions/workflows/ci.yaml/badge.svg)](https://github.com/karlsen-network/rusty-karlsen/actions/workflows/ci.yaml)
-[![GitHub release](https://img.shields.io/github/v/release/karlsen-network/rusty-karlsen.svg)](https://github.com/karlsen-network/rusty-karlsen/releases)
-[![GitHub license](https://img.shields.io/github/license/karlsen-network/rusty-karlsen.svg)](https://github.com/karlsen-network/rusty-karlsen/blob/main/LICENSE)
-[![GitHub downloads](https://img.shields.io/github/downloads/karlsen-network/rusty-karlsen/total.svg)](https://github.com/karlsen-network/rusty-karlsen/releases)
-[![Join the Karlsen Discord Server](https://img.shields.io/discord/1169939685280337930.svg?label=&logo=discord&logoColor=ffffff)](https://discord.gg/ZPZRvgMJDT)
+[![Build Status](https://github.com/karlsencoin/rusty-karlsen/actions/workflows/ci.yaml/badge.svg)](https://github.com/karlsencoin/rusty-karlsen/actions/workflows/ci.yaml)
+[![GitHub release](https://img.shields.io/github/v/release/karlsencoin/rusty-karlsen.svg)](https://github.com/karlsencoin/rusty-karlsen/releases)
+[![GitHub license](https://img.shields.io/github/license/karlsencoin/rusty-karlsen.svg)](https://github.com/karlsencoin/rusty-karlsen/blob/master/LICENSE)
+[![GitHub downloads](https://img.shields.io/github/downloads/karlsencoin/rusty-karlsen/total.svg)](https://github.com/karlsencoin/rusty-karlsen/releases)
+[![Join the Karlsen Discord Server](https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=ffffff)](https://discord.gg/QyrvshRBJV)
 
 Welcome to the Rust-based implementation of the Karlsen full-node and
 its ancillary libraries. This production release serves as a drop-in
@@ -54,7 +54,7 @@ launch until the hardfork on September 12, 2024.
 On September 12, 2024, the network successfully upgraded to `KarlsenHashv2`
 at DAA score `26,962,009`. This new algorithm is based on @Lolliedieb's innovative
 [FishHash algorithm](https://github.com/iron-fish/fish-hash/blob/main/FishHash.pdf)
-and was written from scratch and integrated in [rusty-karlsen](https://github.com/karlsen-network/rusty-karlsen).
+and was written from scratch and integrated in [rusty-karlsen](https://github.com/karlsencoin/rusty-karlsen).
 
 During testnet experiments, three algorithms were evaluated: `khashv1` (Blockversion 1),
 `khashv1.5` (based on FishHash), and `khashv2` (Blockversion 2, based on FishHashPlus).
@@ -72,8 +72,8 @@ memory chips with comparable performance.
 For the current KarlsenHashv2 algorithm, miners can use:
 
 - **Official miners:**
-  - [CPU miner](https://github.com/karlsen-network/karlsen-miner-cpu)
-  - [GPU miner](https://github.com/karlsen-network/karlsen-miner)
+  - [CPU miner](https://github.com/karlsencoin/karlsen-cpu-miner)
+  - [GPU miner](https://github.com/karlsencoin/karlsen-miner)
 - **Third-party miners with KarlsenHashv2 support:**
   - [lolMiner](https://github.com/Lolliedieb/lolMiner-releases)
   - [BzMiner](https://github.com/bzminer/bzminer)
@@ -177,7 +177,7 @@ developers, users, and investors within the Cosmos ecosystem.
 7. Clone the repo
 
    ```bash
-   git clone https://github.com/karlsen-network/rusty-karlsen
+   git clone https://github.com/karlsencoin/rusty-karlsen
    cd rusty-karlsen
    ```
 
@@ -225,7 +225,7 @@ developers, users, and investors within the Cosmos ecosystem.
 7. Clone the repo
 
    ```bash
-   git clone https://github.com/karlsen-network/rusty-karlsen
+   git clone https://github.com/karlsencoin/rusty-karlsen
    cd rusty-karlsen
    ```
 
@@ -302,7 +302,7 @@ developers, users, and investors within the Cosmos ecosystem.
 6. Clone the repo
 
    ```bash
-   git clone https://github.com/karlsen-network/rusty-karlsen
+   git clone https://github.com/karlsencoin/rusty-karlsen
    cd rusty-karlsen
    ```
 
@@ -334,8 +334,9 @@ significantly larger, slower and include debug symbols.
 
 #### Builds & documentation
 
-- Release builds: https://github.com/karlsen-network/rusty-karlsen/releases
-- Developer TypeScript documentation is available from [Kaspa](https://kaspa.aspectron.org/docs/)
+- Release builds: https://github.com/karlsencoin/rusty-karlsen/releases
+- The TypeScript documentation is part of the SDK release package. The [Kaspa SDK documentation](https://kaspa.aspectron.org/docs/)
+  can be used as an additional reference, since the API is the same apart from naming.
 
 ## Karlsen CLI + Wallet
 

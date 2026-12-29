@@ -67,7 +67,7 @@ rust-version = "1.88.0"
 version = "3.3.2"
 authors = ["Karlsen developers"]
 license = "ISC"
-repository = "https://github.com/karlsen-network/rusty-karlsen"
+repository = "https://github.com/karlsencoin/rusty-karlsen"
 edition = "2021"
 include = [
     "src/**/*.rs",

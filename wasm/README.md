@@ -1,7 +1,7 @@
 
 ## WASM32 bindings for Rusty Karlsen SDK
 
-[<img alt="github" src="https://img.shields.io/badge/github-karlsen--network/rusty--karlsen-8da0cb?style=for-the-badge&labelColor=555555&color=8da0cb&logo=github" height="20">](https://github.com/karlsen-network/rusty-karlsen/tree/master/wasm)
+[<img alt="github" src="https://img.shields.io/badge/github-karlsencoin/rusty--karlsen-8da0cb?style=for-the-badge&labelColor=555555&color=8da0cb&logo=github" height="20">](https://github.com/karlsencoin/rusty-karlsen/tree/master/wasm)
 [<img alt="crates.io" src="https://img.shields.io/crates/v/karlsen-wasm.svg?maxAge=2592000&style=for-the-badge&color=fc8d62&logo=rust" height="20">](https://crates.io/crates/karlsen-wasm)
 [<img alt="docs.rs" src="https://img.shields.io/badge/docs.rs-karlsen--wasm-56c2a5?maxAge=2592000&style=for-the-badge&logo=docs.rs" height="20">](https://docs.rs/karlsen-wasm)
 <img alt="license" src="https://img.shields.io/crates/l/karlsen-wasm.svg?maxAge=2592000&color=6ac&style=for-the-badge&logoColor=fff" height="20">
@@ -11,9 +11,9 @@ codebase within JavaScript and TypeScript environments such as Node.js and Web B
 
 ## Documentation
 
-- [**integrating with Karlsen** guide](https://kaspa.aspectron.org/)
+- [**integrating with Kaspa** guide](https://kaspa.aspectron.org/) (upstream, applies to Karlsen apart from naming and ports)
 - [**Rust** documentation](https://docs.rs/karlsen-wasm/latest/karlsen_wasm/index.html)
-- [**TypeScript** documentation](https://kaspa.aspectron.org/docs/)
+- **TypeScript** documentation: `docs/karlsen/index.html` in the SDK [release package](https://github.com/karlsencoin/rusty-karlsen/releases)
 
 Please note that while WASM directly binds JavaScript and Rust resources, their names on JavaScript side
 are different from their name in Rust as they conform to the 'camelCase' convention in JavaScript and 
@@ -65,7 +65,7 @@ file in a web browser.
 ## Building from Source
 
 To build the WASM32 SDK from source, you need to have the Rust environment installed. To do that,
-follow instructions in the [Rusty Karlsen README](https://github.com/karlsen-network/rusty-karlsen).
+follow instructions in the [Rusty Karlsen README](https://github.com/karlsencoin/rusty-karlsen).
 
 Once you have Rust installed, you can build the WASM32 SDK as follows:
 
@@ -188,7 +188,7 @@ const rpc = new RpcClient({
 })();
 ```
 
-For more details, please follow the [**integrating with Karlsen**](https://kaspa.aspectron.org/) guide.
+For more details, please follow the upstream [**integrating with Kaspa**](https://kaspa.aspectron.org/) guide.
 
 ## Creating Documentation
 

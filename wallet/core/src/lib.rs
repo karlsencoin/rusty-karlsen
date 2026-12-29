@@ -40,8 +40,8 @@
 //! within native Rust applications as well as within NodeJS, Bun
 //! and browser environments via the WASM32 SDK.
 //!
-//! WASM32 SDK documentation is available at:
-//! <https://karlsen.aspectron.org/docs/>
+//! WASM32 SDK documentation is part of the SDK release package:
+//! <https://github.com/karlsencoin/rusty-karlsen/releases>
 //!
 //! For NodeJS JavaScript and TypeScript environments, there are two
 //! available NPM modules:
@@ -52,9 +52,6 @@
 //! attacks) it is always recommended to build WASM SDK from source or
 //! download pre-built redistributables.
 //!
-//! Latest development builds of the WASM32 SDK can be found at:
-//! <https://aspectron.org/en/projects/karlsen-wasm.html>
-//!
 //! The `karlsen-wasm` module is a pure WASM32 module that includes
 //! the entire wallet framework, but does not support RPC due to an absence
 //! of a native WebSocket in NodeJs environment, while
@@ -62,11 +59,11 @@
 //! the W3C WebSocket and thus supports RPC.
 //!
 //! JavaScript examples for using this framework can be found at:
-//! <https://github.com/karlsen-network/rusty-karlsen/tree/master/wasm/nodejs>
+//! <https://github.com/karlsencoin/rusty-karlsen/tree/master/wasm/examples/nodejs>
 //!
 //! For pre-built browser-compatible WASM32 redistributables of this
 //! framework please see the releases section of the Rusty Karlsen
-//! repository at <https://github.com/karlsen-network/rusty-karlsen/releases>.
+//! repository at <https://github.com/karlsencoin/rusty-karlsen/releases>.
 //!
 
 extern crate alloc;

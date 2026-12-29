@@ -1,7 +1,7 @@
 /*!
 # Rusty Karlsen WASM32 bindings
 
-[<img alt="github" src="https://img.shields.io/badge/github-karlsen-network/rusty--karlsen-8da0cb?style=for-the-badge&labelColor=555555&color=8da0cb&logo=github" height="20">](https://github.com/karlsen-network/rusty-karlsen/tree/master/wasm)
+[<img alt="github" src="https://img.shields.io/badge/github-karlsencoin/rusty--karlsen-8da0cb?style=for-the-badge&labelColor=555555&color=8da0cb&logo=github" height="20">](https://github.com/karlsencoin/rusty-karlsen/tree/master/wasm)
 [<img alt="crates.io" src="https://img.shields.io/crates/v/karlsen-wasm.svg?maxAge=2592000&style=for-the-badge&color=fc8d62&logo=rust" height="20">](https://crates.io/crates/karlsen-wasm)
 [<img alt="docs.rs" src="https://img.shields.io/badge/docs.rs-karlsen--wasm-56c2a5?maxAge=2592000&style=for-the-badge&logo=docs.rs" height="20">](https://docs.rs/karlsen-wasm)
 <img alt="license" src="https://img.shields.io/crates/l/karlsen-wasm.svg?maxAge=2592000&color=6ac&style=for-the-badge&logoColor=fff" height="20">
@@ -13,9 +13,9 @@ codebase within JavaScript environments such as Node.js and Web Browsers.
 
 ## Documentation
 
-- [**Integrating with Karlsen** guide](https://kaspa.aspectron.org/)
+- [**Integrating with Kaspa** guide](https://kaspa.aspectron.org/) (upstream, applies to Karlsen apart from naming and ports)
 - [Rust SDK documentation (**Rustdoc**)](https://docs.rs/karlsen-wasm/)
-- [TypeScript documentation (**JSDoc**)](https://kaspa.aspectron.org/docs/)
+- TypeScript documentation (**JSDoc**): `docs/karlsen/index.html` in the SDK [release package](https://github.com/karlsencoin/rusty-karlsen/releases)
 
 Please note that while WASM directly binds JavaScript and Rust resources, their names on JavaScript side
 are different from their name in Rust as they conform to the 'camelCase' convention in JavaScript and
@@ -45,25 +45,18 @@ the `karlsen` module includes `websocket` package dependency simulating
 the W3C WebSocket and due to this supports RPC.
 
 NOTE: for security reasons it is always recommended to build WASM SDK from source or
-download pre-built redistributables from releases or development builds.
+download pre-built redistributables from releases.
 
 ## Examples
 
 JavaScript examples for using this framework can be found at:
-<https://github.com/karlsen-network/rusty-karlsen/tree/master/wasm/nodejs>
+<https://github.com/karlsencoin/rusty-karlsen/tree/master/wasm/examples/nodejs>
 
 ## WASM32 Binaries
 
 For pre-built browser-compatible WASM32 redistributables of this
 framework please see the releases section of the Rusty Karlsen
-repository at <https://github.com/karlsen-network/rusty-karlsen/releases>.
-
-## Development Builds
-
-The latest development builds from <https://kaspa.aspectron.org/nightly/downloads/>.
-Development builds typically contain fixes and improvements that are not yet available in
-stable releases. Additional information can be found at
-<https://aspectron.org/en/projects/karlsen-wasm.html>.
+repository at <https://github.com/karlsencoin/rusty-karlsen/releases>.
 
 ## Using RPC
 
@@ -138,7 +131,7 @@ const rpc = new RpcClient({
 })();
 ```
 
-For more details, please follow the [**Integrating with Karlsen**](https://kaspa.aspectron.org/) guide.
+For more details, please follow the upstream [**Integrating with Kaspa**](https://kaspa.aspectron.org/) guide.
 
 */
 

@@ -4,7 +4,7 @@ Thanks for your interest in contributing to Karlsen!
 
 We welcome contributions of all sizes and there are many opportunities to contribute at any level — from clarifying documentation and fixing small bugs to implementing full features and reviewing pull requests.
 
-The primary venue for discussion is GitHub. Open an [Issue](https://github.com/karlsen-network/rusty-karlsen/issues) for design or specification questions, or jump straight to a Pull Request when you have code to share.
+The primary venue for discussion is GitHub. Open an [Issue](https://github.com/karlsencoin/rusty-karlsen/issues) for design or specification questions, or jump straight to a Pull Request when you have code to share.
 
 For broader ecosystem topics see [karlsencoin.org](https://karlsencoin.org/).
 
@@ -27,7 +27,7 @@ If you can meaningfully review a pull request, please do so even if you have not
 ## How to get started
 
 1. Find an issue (or open one) — good first issues are a great first step.
-2. Fork the repo (see the [Installation](https://github.com/karlsen-network/rusty-karlsen?tab=readme-ov-file#installation) guide) and create a feature branch with a short, descriptive name.
+2. Fork the repo (see the [Installation](https://github.com/karlsencoin/rusty-karlsen?tab=readme-ov-file#installation) guide) and create a feature branch with a short, descriptive name.
 3. Implement your change and include tests where appropriate.
 4. Make each commit atomic and focused. Update tests or add new ones in the same commit that changes behaviour.
 5. Push to your fork and open a Pull Request against the `master` branch (or the branch named in the issue).

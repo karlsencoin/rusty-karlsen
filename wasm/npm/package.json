@@ -8,7 +8,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/karlsen-networknetworknetworknetwork/rusty-karlsen.git"
+    "url": "git+https://github.com/karlsencoin/rusty-karlsen.git"
   },
   "keywords": [
     "karlsen",
@@ -18,9 +18,9 @@
   "author": "Karlsen developers",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/karlsen-network/rusty-karlsen/issues"
+    "url": "https://github.com/karlsencoin/rusty-karlsen/issues"
   },
-  "homepage": "https://github.com/karlsen-network/rusty-karlsen#readme",
+  "homepage": "https://github.com/karlsencoin/rusty-karlsen#readme",
   "dependencies": {
     "websocket": "1.0.34",
     "karlsen-wasm": "0.13.5"
