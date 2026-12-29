@@ -24,6 +24,7 @@ use crate::settings::{SettingsStore, WalletSettings};
 use crate::storage::interface::{OpenArgs, StorageDescriptor};
 use crate::storage::local::interface::LocalStore;
 use crate::storage::local::Storage;
+use crate::storage::TransactionData;
 use crate::wallet::keydata::PrvKeyDataVariantKind;
 use crate::wallet::maps::ActiveAccountMap;
 use karlsen_bip32::{ExtendedKey, Language, Mnemonic, Prefix as KeyPrefix, WordCount};
@@ -1103,10 +1104,21 @@ impl Wallet {
         Ok(())
     }
 
+    /// True if `record` is the change of a payment made by this wallet, seen as an incoming transaction
+    /// since the payment is not tracked anymore after a reconnect. It must not replace the payment in the history.
+    async fn is_change_of_outgoing(self: &Arc<Self>, record: &TransactionRecord) -> Result<bool> {
+        if !matches!(record.transaction_data(), TransactionData::Incoming { .. } | TransactionData::External { .. }) {
+            return Ok(false);
+        }
+        let store = self.store().as_transaction_record_store()?;
+        let stored = store.load_single(record.binding(), record.network_id(), record.id()).await;
+        Ok(stored.is_ok_and(|stored| stored.is_outgoing()))
+    }
+
     async fn handle_event(self: &Arc<Self>, event: Box<Events>) -> Result<()> {
         match &*event {
             Events::Pending { record } | Events::Maturity { record } | Events::Reorg { record } => {
-                if !record.is_change() {
+                if !record.is_change() && !self.is_change_of_outgoing(record).await? {
                     self.store().as_transaction_record_store()?.store(&[record]).await?;
                 }
             }

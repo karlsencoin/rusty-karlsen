@@ -262,9 +262,15 @@ impl UtxoContext {
     }
 
     pub(crate) async fn notify_outgoing_transaction(&self, pending_tx: &PendingTransaction) -> Result<()> {
-        // The registration is gone if the connection was lost in the meantime. The transaction
-        // is then discovered by the scan which follows the reconnect.
-        let Some(outgoing_tx) = self.processor().outgoing().get(&pending_tx.id()).map(|tx| tx.clone()) else {
+        let registered = self.processor().outgoing().get(&pending_tx.id()).map(|tx| tx.clone());
+        let Some(outgoing_tx) = registered else {
+            // The registration is gone if the connection was lost in the meantime. The balance is up to
+            // date after the scan which follows the reconnect, only the history needs the payment.
+            if let (false, Some(current_daa_score)) = (pending_tx.is_batch(), self.processor().current_daa_score()) {
+                let outgoing_tx = OutgoingTransaction::new(current_daa_score, self.clone(), pending_tx.clone());
+                let record = TransactionRecord::new_outgoing(self, &outgoing_tx, Some(current_daa_score))?;
+                self.processor().notify(Events::Maturity { record }).await?;
+            }
             return Ok(());
         };
 
