@@ -10,7 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # Pinned: the musl toolchain sources do not build with the compiler of newer images
+          - os: ubuntu-24.04
             TARGET: linux-musl/amd64
           - os: windows-latest
             TARGET: windows-msvc/amd64

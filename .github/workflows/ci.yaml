@@ -277,7 +277,8 @@ jobs:
           
   build-release:
     name: Build Linux Release
-    runs-on: ubuntu-latest
+    # Pinned: the musl toolchain sources do not build with the compiler of newer images
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout sources
         uses: actions/checkout@v4
