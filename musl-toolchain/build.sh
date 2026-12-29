@@ -39,10 +39,9 @@ if [ ! -d "$HOME/x-tools" ] || [ ! -f "$PRESET_HASH_FILE" ] || [ "$(cat $PRESET_
   ct-ng $CTNG_PRESET
   
   # Build the toolchain
-  ct-ng build > build.log 2>&1
-  
-  # Set status to the exit code of the build
-  status=$?
+  # (the exit code is captured explicitly, since the script may be sourced from a shell using `set -e`)
+  status=0
+  ct-ng build > build.log 2>&1 || status=$?
   
   # We store the log in a file because it bloats the screen too much
   # on GitHub Actions. We print it only if the build fails.
@@ -56,6 +55,7 @@ if [ ! -d "$HOME/x-tools" ] || [ ! -f "$PRESET_HASH_FILE" ] || [ "$(cat $PRESET_
     echo "Build failed, here's the log:"
     cat .config
     cat build.log
+    exit $status
   fi
 fi
 
