@@ -5,7 +5,7 @@ All notable changes to the Karlsen node will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [3.3.2] - Unreleased
+## [3.3.2] - 2026-12-30
 
 Stability and hardening release. **All node operators are advised to upgrade.**
 There are no consensus rule changes and no hard fork: v3.3.2 accepts the same blocks as v3.3.x
@@ -95,5 +95,6 @@ patches under `/root/kaspa-prs/` for the next cycle:
 Patched baseline imported from upstream rusty-karlsen v3.1.1. See prior release
 notes for details.
 
+[3.3.2]: https://github.com/karlsencoin/rusty-karlsen/releases/tag/v3.3.2
 [3.2.0]: https://github.com/karlsencoin/rusty-karlsen/releases/tag/v3.2.0
 [3.1.1]: https://github.com/karlsencoin/rusty-karlsen/releases/tag/v3.1.1
